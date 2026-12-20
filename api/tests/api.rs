@@ -394,6 +394,53 @@ fn admin_manages_people_households_and_settings() {
 }
 
 #[test]
+fn default_household_survives_upgrade_reboot_and_last_household_delete() {
+    let kv = Arc::new(MemKv::default());
+    let app = App::open(kv.clone(), limits()).unwrap();
+    let dad = setup(&app);
+    let list = call(&app, "GET", "/api/v1/households", Some(&dad), "");
+    assert!(list.body.contains("My household"));
+    let old_id = list.json("id");
+    drop(app);
+    // A real pre-upgrade store with people and sessions, but no households.
+    kv.remove("ih").unwrap();
+    kv.remove(&format!("h{old_id}")).unwrap();
+    let app = App::open(kv.clone(), limits()).unwrap();
+    let list = call(&app, "GET", "/api/v1/households", Some(&dad), "");
+    let id = list.json("id");
+    assert_ne!(id, old_id, "deleted IDs are never reused");
+    assert!(
+        kv.get(&format!("h{id}")).is_some(),
+        "migration is saved before serving"
+    );
+    let path = format!("/api/v1/households/{id}");
+    let denied = call(&app, "DELETE", &path, Some(&dad), "");
+    assert_eq!(
+        (denied.status, denied.json("error")),
+        (409, "last_household".into())
+    );
+    assert_eq!(
+        call(&app, "PATCH", &path, Some(&dad), r#"{"name":"Our home"}"#).status,
+        200
+    );
+    drop(app);
+    let app = App::open(kv, limits()).unwrap();
+    let list = call(&app, "GET", "/api/v1/households", Some(&dad), "");
+    assert_eq!(list.json("id"), id);
+    assert_eq!(list.json("name"), "Our home");
+    assert_eq!(
+        list.body.matches("\"members\"").count(),
+        1,
+        "no duplicate default on reboot"
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/v1/auth/me", Some(&dad), "").json("household"),
+        "0",
+        "migration does not grant household access"
+    );
+}
+
+#[test]
 fn state_survives_reopen() {
     let kv: Arc<dyn Kv> = Arc::new(MemKv::default());
     let (dad, group) = {
@@ -1364,6 +1411,48 @@ fn invitations_over_http() {
     );
 }
 
+#[test]
+fn an_existing_account_can_be_invited_to_a_private_event_without_joining_its_group() {
+    let app = App::open(Arc::new(MemKv::default()), limits()).unwrap();
+    let host = setup(&app);
+    let guest = signup(&app, "Guest");
+    let guest_id = call(&app, "GET", "/api/v1/auth/me", Some(&guest), "").json("id");
+    let group = new_group(&app, &host, "Private club", "private", "invite");
+    let event = new_event(
+        &app,
+        &host,
+        group,
+        &format!(r#"{{"title":"Crafting","start":{LATER},"visibility":"invite-only"}}"#),
+    );
+    let path = format!("/api/v1/events/{event}");
+    assert_eq!(call(&app, "GET", &path, Some(&guest), "").status, 404);
+    let body = format!(
+        r#"{{"target_kind":"event","target":{event},"person":{guest_id},"days":30,"uses":1}}"#
+    );
+    let refused = call(&app, "POST", "/api/v1/invitations", Some(&guest), &body);
+    assert!(matches!(refused.status, 403 | 404));
+    let invited = call(&app, "POST", "/api/v1/invitations", Some(&host), &body);
+    assert_eq!(invited.status, 201, "{}", invited.body);
+    let view = call(&app, "GET", &path, Some(&guest), "");
+    assert_eq!(view.status, 200, "{}", view.body);
+    assert_eq!(view.json("can_answer"), "true");
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            &format!("/api/v1/groups/{group}"),
+            Some(&guest),
+            ""
+        )
+        .status,
+        404
+    );
+    assert_eq!(
+        call(&app, "GET", "/api/v1/auth/me", Some(&guest), "").json("id"),
+        guest_id
+    );
+}
+
 /// A person on a board with sign-up closed: the admin adds them and sets a PIN.
 fn signup_closed_board(app: &App, admin: &str, name: &str) -> String {
     let r = call(
@@ -1565,4 +1654,41 @@ fn sign_in_providers_and_pin_reset_need_their_setup() {
         r#"{"login":"dad"}"#,
     );
     assert_eq!(r.status, 503);
+}
+
+#[test]
+fn manual_reminders_api_authorizes_and_keeps_cooldown_after_reopen() {
+    let kv = Arc::new(MemKv::default());
+    let app = App::open(kv.clone(), limits()).unwrap();
+    let setup = call(
+        &app,
+        "POST",
+        "/api/v1/setup",
+        None,
+        r#"{"display_name":"Host","email":"","pin":"1234","setup_code":""}"#,
+    );
+    let cookie = setup.cookie.unwrap();
+    let group = call(
+        &app,
+        "POST",
+        "/api/v1/groups",
+        Some(&cookie),
+        r#"{"name":"Reminder group"}"#,
+    );
+    assert_eq!(group.status, 201, "{}", group.body);
+    let id = new_event(
+        &app,
+        &cookie,
+        group.json("id").parse().unwrap(),
+        &format!(r#"{{"title":"Remind me","start":{LATER}}}"#),
+    );
+    let path = format!("/api/v1/events/{id}/reminders");
+    assert_eq!(call(&app, "POST", &path, None, "{}").status, 401);
+    let preview = call(&app, "GET", &path, Some(&cookie), "");
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    assert_eq!(preview.json("recipients"), "1");
+    assert_eq!(call(&app, "POST", &path, Some(&cookie), "{}").status, 200);
+    drop(app);
+    let app = App::open(kv, limits()).unwrap();
+    assert_eq!(call(&app, "POST", &path, Some(&cookie), "{}").status, 429);
 }

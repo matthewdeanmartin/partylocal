@@ -32,6 +32,13 @@ impl State {
             || self.notify_group(to, kind, event, group, actor, now);
         if fresh && DELIVERED.contains(&kind) {
             self.deliver(to, kind, event, actor, now);
+        } else {
+            log::debug!(
+                "notification external delivery skipped: event={} kind={} fresh={}",
+                event,
+                kind,
+                fresh
+            );
         }
     }
 
@@ -41,6 +48,13 @@ impl State {
             return;
         };
         let origin = self.origin.clone();
+        log::debug!(
+            "notification eligibility: event={} kind={} mail={} mastodon={}",
+            event,
+            kind,
+            !p.email.is_empty() && !p.email_off && self.mail().is_some(),
+            !p.identities.is_empty() && !p.dm_off && self.bot().is_some()
+        );
         if !p.email.is_empty() && !p.email_off && self.mail().is_some() {
             if let Some((subject, text)) = crate::mail::notice_email(self, kind, &e, actor, &origin)
             {
@@ -67,6 +81,8 @@ impl State {
                     ics,
                     reply_to: crate::mail::reply_to(self, &e),
                     priority: if kind == "invited" { 1 } else { 2 },
+                    event,
+                    person: to,
                     ..Default::default()
                 };
                 self.enqueue(job, now);
@@ -81,6 +97,15 @@ impl State {
                         "{} {subject}. Reply \"going E{event}\", \"maybe E{event}\" or \"no E{event}\", or \"help\".",
                         id.handle
                     );
+                    // A title must not add extra Mastodon recipients to a DM.
+                    let text = format!(
+                        "{} {}",
+                        id.handle,
+                        text.strip_prefix(&id.handle)
+                            .unwrap_or(&text)
+                            .trim()
+                            .replace('@', "＠")
+                    );
                     let job = StoredJob {
                         kind: "dm".into(),
                         to: id.handle.clone(),
@@ -88,6 +113,8 @@ impl State {
                         subject: subject.clone(),
                         text,
                         priority: 2,
+                        event,
+                        person: to,
                         ..Default::default()
                     };
                     self.enqueue(job, now);
@@ -208,6 +235,11 @@ impl State {
                 created: n.created,
                 read: n.read,
                 count: n.count,
+                event_start: self.event(n.event).map_or(0, |e| e.start),
+                event_end: self.event(n.event).map_or(0, |e| e.effective_end()),
+                event_status: self
+                    .event(n.event)
+                    .map_or_else(String::new, |e| e.status.clone()),
             })
             .collect()
     }

@@ -233,9 +233,15 @@ export class Finishing implements OnInit {
   private readonly api = inject(Api);
   private readonly router = inject(Router);
   readonly t = input<string>('');
+  readonly failure = input<string>('');
   readonly error = signal('');
 
   async ngOnInit(): Promise<void> {
+    if (this.failure()) {
+      console.error('[party] OAuth callback failed');
+      this.error.set(this.failure());
+      return;
+    }
     for (let i = 0; i < 40; i++) {
       try {
         const s = await this.api.get<{ state: string; location: string; message: string }>(`/api/v1/auth/oauth/${this.t()}`, 'OAuthStatus');
@@ -244,7 +250,10 @@ export class Finishing implements OnInit {
           await this.router.navigateByUrl(s.location || '/');
           return;
         }
-        if (s.state === 'failed') return this.error.set(s.message);
+        if (s.state === 'failed') {
+          console.error('[party] OAuth completion failed');
+          return this.error.set(s.message || 'The instance could not finish signing you in. Please try again.');
+        }
       } catch (e) {
         return this.error.set(problem(e));
       }

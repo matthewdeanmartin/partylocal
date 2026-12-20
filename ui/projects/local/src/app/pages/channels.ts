@@ -34,6 +34,9 @@ import { value } from './auth';
 
     <section class="card">
       <h2>Mastodon bot</h2>
+      @if (bot()?.state !== 'off') { <button type="button" class="secondary" (click)="checkBot()">Check saved bot credentials again</button> }
+      <p>Credential checks verify account identity only. Delivery below shows whether posts were accepted. Long messages are sent as reply threads.</p>
+      <p>Posts public event and group activity publicly. Private activity goes only to authorized people with linked accounts and Mastodon messages enabled.</p>
       @if (bot(); as b) {
         <p>State: <strong>{{ b.state }}</strong>@if (b.handle) { · {{ b.handle }} }@if (b.token_hint) { · token {{ b.token_hint }} }
           @if (b.last_poll) { · last checked {{ day(b.last_poll) }} }</p>
@@ -42,7 +45,7 @@ import { value } from './auth';
       <form (submit)="saveBot($event)">
         <label>Instance <input placeholder="mastodon.social" [value]="botInstance()" (input)="botInstance.set(v($event))" /></label>
         <label>Bot certificate <small>Choose each time you save; the board does not return this setting.</small><select required [value]="botTrust()" (change)="botTrust.set(v($event))"><option value="" disabled>Choose certificate trust</option><option value="public">public</option><option value="household">household CA</option></select></label>
-        <label>Access token <small>from the bot account's Development page: read:notifications, read:statuses, write:statuses</small>
+        <label>Access token <small>from the bot account's Development page: read:accounts (or profile), read:notifications, read:statuses, write:statuses</small>
           <input autocomplete="off" (input)="botToken.set(v($event))" /></label>
         <label class="switch"><input type="checkbox" [checked]="botCommands()" (change)="botCommands.set(!botCommands())" /> Answer commands sent by DM</label>
         <label>Check every <input type="number" min="30" max="600" [value]="botPoll()" (input)="botPoll.set(+v($event))" /> seconds</label>
@@ -101,17 +104,41 @@ import { value } from './auth';
     <section class="card">
       <h2>Delivery</h2>
       @if (dropped()) { <p class="error">{{ dropped() }} notification(s) dropped: the queue was full.</p> }
-      <ul class="outbox">
+        <div class="delivery-grid" role="table" aria-label="Delivery queue">
+        <div class="delivery-row delivery-heading" role="row"><div role="columnheader">Action</div><div role="columnheader">Delivery</div></div>
         @for (j of jobs(); track j.id) {
-          <li><small>{{ day(j.created) }} · {{ j.kind }} · {{ j.state }}</small> {{ j.to }}: {{ j.subject }}
-            @if (j.error) { <span class="error">{{ j.error }}</span> }
-            @if (j.state === 'failed') { <button type="button" class="link" (click)="retry(j.id)">retry</button> }</li>
-        } @empty { <li class="aside">Nothing sent yet.</li> }
-      </ul>
+          <div class="delivery-row" role="row">
+            <div role="cell" class="delivery-action">
+              @if (j.state === 'failed') { <button type="button" class="secondary" [disabled]="retrying().includes(j.id)" (click)="retry(j.id)" [attr.aria-label]="'Retry delivery ' + j.id">{{ retrying().includes(j.id) ? 'Retrying…' : 'Retry' }}</button> }
+              @else { <span class="aside">—</span> }
+            </div>
+            <div role="cell" class="delivery-detail"><small>{{ day(j.created) }} · {{ j.kind }} · <strong>{{ j.state }}</strong></small>
+              <div>@if (j.to) { <span>{{ j.to }}: </span> }{{ j.subject }}</div>
+              @if (j.error) { <p class="error">{{ j.error }}</p> }
+            </div>
+          </div>
+        } @empty { <p class="aside">Nothing sent yet.</p> }
+      </div>
     </section>
   `,
+  styles: [`
+    .delivery-grid { width: 100%; }
+    .delivery-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 1rem; padding: .85rem 0; border-bottom: 1px solid #8885; align-items: start; }
+    .delivery-heading { font-weight: bold; }
+    .delivery-action button { display: block; min-height: 2.75rem; width: 100%; padding: .5rem; border: 1px solid currentColor; border-radius: .35rem; font-weight: bold; }
+    .delivery-detail { overflow-wrap: anywhere; }
+    .delivery-detail .error { margin: .35rem 0 0; }
+    @media (max-width: 480px) { .delivery-row { grid-template-columns: 5.5rem minmax(0, 1fr); gap: .6rem; } }
+  `],
 })
 export class Channels implements OnInit {
+  readonly retrying = signal<number[]>([]);
+  async checkBot(): Promise<void> {
+    try {
+      await this.api.send('POST', '/api/v1/admin/bot/check', {}, 'Done');
+      await this.ngOnInit();
+    } catch (e) { this.error.set(problem(e)); }
+  }
   private readonly api = inject(Api);
   readonly mail = signal<MailView | null>(null);
   readonly bot = signal<BotView | null>(null);
@@ -229,7 +256,10 @@ export class Channels implements OnInit {
     return this.act(() => this.api.send('DELETE', `/api/v1/admin/${what}`, undefined, 'Done'));
   }
 
-  retry(id: number): Promise<void> {
-    return this.act(() => this.api.send('POST', `/api/v1/admin/delivery/${id}/retry`, undefined, 'Done'));
+  async retry(id: number): Promise<void> {
+    if (this.retrying().includes(id)) return;
+    this.retrying.update(ids => [...ids, id]);
+    try { await this.act(() => this.api.send('POST', `/api/v1/admin/delivery/${id}/retry`, undefined, 'Done')); }
+    finally { this.retrying.update(ids => ids.filter(value => value !== id)); }
   }
 }

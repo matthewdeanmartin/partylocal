@@ -11,7 +11,12 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+# TLS handshakes may use PSRAM stacks; storage writers remain internal.
+CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
+# Keep medium app/network allocations in PSRAM so the internal-only
+# serving and TLS task stacks can start. The HTTP-only board reached a
+# 7.4 KiB internal minimum; the shared tracker uses this same threshold.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL=65536
 # The 7.5 MiB partydata partition's page cache would not fit internal RAM.
 CONFIG_NVS_ALLOCATE_CACHE_IN_SPIRAM=y

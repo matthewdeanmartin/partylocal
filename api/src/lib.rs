@@ -3,6 +3,7 @@
 // Hardware FFI belongs in the firmware binary, never in application logic.
 #![forbid(unsafe_code)]
 
+pub mod activity;
 pub mod api;
 mod api_more;
 pub mod bot;
@@ -25,8 +26,10 @@ pub mod outbound;
 pub mod pin;
 pub mod publish;
 pub mod records;
+pub mod reminders;
 pub mod rsvps;
 pub mod series;
+pub mod shoji;
 pub mod state;
 pub mod table;
 pub mod tz;

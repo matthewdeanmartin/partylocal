@@ -7,21 +7,21 @@ import { Api } from 'party-ng';
 import { App } from './app/app';
 
 async function ready(api: Api): Promise<void> {
-  if (!api.ready()) await api.refresh().catch(() => undefined);
+  if (!api.ready()) await api.refresh();
 }
 
 /** Signed-in pages; `home` is where sign-in lives for that view. */
 const signedIn = (signin: string): CanActivateFn => async () => {
   const api = inject(Api);
   const router = inject(Router);
-  await ready(api);
+  try { await ready(api); } catch { return router.parseUrl('/load-error'); }
   return api.me() && !api.status()?.setup_needed ? true : router.parseUrl(signin);
 };
 
 const signedOut = (home: string): CanActivateFn => async () => {
   const api = inject(Api);
   const router = inject(Router);
-  await ready(api);
+  try { await ready(api); } catch { return router.parseUrl('/load-error'); }
   return api.me() ? router.parseUrl(home) : true;
 };
 
@@ -29,7 +29,7 @@ const desk = signedIn('/signin');
 const admin: CanActivateFn = async () => {
   const api = inject(Api);
   const router = inject(Router);
-  await ready(api);
+  try { await ready(api); } catch { return router.parseUrl('/load-error'); }
   return api.me()?.role === 'admin' ? true : router.parseUrl('/');
 };
 const classicFrame = () => import('./app/desk/classic').then((x) => x.ClassicFrame);
@@ -45,6 +45,8 @@ const m = () => import('./app/mobile/pages');
 
 // Only the desktop frame loads at once; every page, and the whole phone view, on first visit.
 const routes: Routes = [
+  { path: 'service-status', loadComponent: () => import('./app/health-pages').then(x => x.ServiceStatus) },
+  { path: 'load-error', loadComponent: () => import('./app/health-pages').then(x => x.LoadError) },
   {
     path: 'm',
     loadComponent: () => import('./app/mobile/shell').then((x) => x.MobileShell),
@@ -61,7 +63,7 @@ const routes: Routes = [
       { path: 'new', loadComponent: () => import('./app/mobile/wizard').then((x) => x.Wizard), canActivate: [phone], title: 'New event' },
       { path: 'inbox', loadComponent: () => m().then((x) => x.Inbox), canActivate: [phone], title: 'Inbox' },
       { path: 'me', loadComponent: () => m().then((x) => x.Profile), canActivate: [phone], title: 'Me' },
-      { path: '**', redirectTo: '' },
+      { path: '**', loadComponent: () => import('./app/health-pages').then(x => x.NotFound) },
     ],
   },
   {
@@ -100,7 +102,7 @@ const routes: Routes = [
       reuse('signin/more', () => classic().then((x) => x.SignIn), [signedOut('/')]),
       reuse('signup', () => classic().then((x) => x.SignUp), [signedOut('/')]),
       { path: 'events/:id', redirectTo: 'e/:id' },
-      { path: '**', redirectTo: '' },
+      { path: '**', loadComponent: () => import('./app/health-pages').then(x => x.NotFound) },
     ],
   },
 ];
@@ -113,4 +115,4 @@ bootstrapApplication(App, {
     provideZonelessChangeDetection(),
     provideRouter(routes, withComponentInputBinding(), withInMemoryScrolling({ anchorScrolling: 'enabled', scrollPositionRestoration: 'top' })),
   ],
-}).catch((err) => console.error(err));
+}).catch((err) => { console.error('[party] startup failed', err); const root = document.querySelector('party-root'); if (root) root.innerHTML = '<main><h1>Party could not start</h1><p>Check your connection and reload this page.</p><a href="">Reload</a></main>'; });

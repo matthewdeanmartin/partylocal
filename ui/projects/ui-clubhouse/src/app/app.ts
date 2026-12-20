@@ -1,5 +1,6 @@
-import { Component, inject } from '@angular/core';
-import { NavigationStart, Router, RouterOutlet } from '@angular/router';
+import { HealthBanner } from './health';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { NavigationError, NavigationStart, Router, RouterOutlet } from '@angular/router';
 import { View } from './view';
 
 /**
@@ -8,14 +9,21 @@ import { View } from './view';
  */
 @Component({
   selector: 'party-root',
-  imports: [RouterOutlet],
-  template: `<router-outlet />`,
+  imports: [RouterOutlet, HealthBanner],
+  template: `<party-health-banner />@if (navigationFailed()) { <section role="alert" style="padding:1rem"><h1>This page could not load</h1><p>Check your connection, then reload to try again.</p><button type="button" (click)="reload()">Reload page</button></section> }<router-outlet />`,
 })
 export class App {
+  readonly navigationFailed = signal(false);
+  reload(): void { location.reload(); }
   private readonly view = inject(View);
   private readonly router = inject(Router);
 
   constructor() {
+    const errors = this.router.events.subscribe(e => {
+      if (e instanceof NavigationError) { this.navigationFailed.set(true); console.warn('[party] page navigation failed'); }
+      else if (e instanceof NavigationStart) this.navigationFailed.set(false);
+    });
+    inject(DestroyRef).onDestroy(() => errors.unsubscribe());
     const first = this.router.events.subscribe((e) => {
       if (!(e instanceof NavigationStart)) return;
       first.unsubscribe();

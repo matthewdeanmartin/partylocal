@@ -33,6 +33,7 @@ import { SHORTCUTS, Shortcuts } from './shortcuts';
             <a routerLink="/calendar" routerLinkActive="on">{{ L.nav.calendar }}</a>
             <a routerLink="/notices" routerLinkActive="on">{{ L.nav.notices }}@if (api.summary()?.unread) { <sup>{{ api.summary()!.unread }}</sup> }</a>
             <a routerLink="/people" routerLinkActive="on">{{ L.nav.people }}</a>
+            <a routerLink="/service-status">Service status</a>
             <a routerLink="/profile" routerLinkActive="on">{{ L.nav.profile }}</a>
             @if (api.me()!.role === 'admin') { <a routerLink="/admin" routerLinkActive="on">{{ L.nav.admin }}</a> }
             <a routerLink="/new" routerLinkActive="on" class="press">{{ L.nav.create }}</a>

@@ -25,6 +25,7 @@ export class Api {
   /** Unread notifications and events awaiting an answer (polled). */
   readonly summary = signal<Summary | null>(null);
   private lastPoll = 0;
+  private requestSequence = 0;
 
   constructor() {
     // The one background request: at most once a minute, only while the
@@ -52,11 +53,32 @@ export class Api {
   }
 
   async get<T>(path: string, message: string): Promise<T> {
-    return (await this.client.get<T>(path, { message })).data;
+    return this.trace('GET', message, async () => (await this.client.get<T>(path, { message })).data);
   }
 
   async send<T>(method: string, path: string, body: unknown, message: string): Promise<T> {
-    return (await this.client.send<T>(method, path, body, { message })).data;
+    return this.trace(method, message, async () => (await this.client.send<T>(method, path, body, { message })).data);
+  }
+
+  /** Log every API operation, including failures handled by optional UI loads.
+   * Paths, bodies and raw errors can contain OAuth tickets, PINs and personal data.
+   */
+  private async trace<T>(method: string, operation: string, run: () => Promise<T>): Promise<T> {
+    const started = Date.now();
+    const requestId = ++this.requestSequence;
+    console.debug('[party] request started', { requestId, method, operation });
+    try {
+      const result = await run();
+      console.debug('[party] request succeeded', { requestId, method, operation, elapsedMs: Date.now() - started });
+      return result;
+    } catch (error) {
+      console.error('[party] request failed', {
+        requestId, method, operation, elapsedMs: Date.now() - started,
+        status: error instanceof ApiError ? error.status : 0,
+        failure: error instanceof ApiError ? 'api' : error instanceof TypeError ? 'network' : 'unexpected',
+      });
+      throw error;
+    }
   }
 
   /** Reloads status and the signed-in person. */
@@ -95,16 +117,22 @@ export class Api {
    * `purpose`: signin, link (signed in) or redeem (with an invitation token).
    */
   async startMastodon(provider: number, purpose: 'signin' | 'link' | 'redeem', token = ''): Promise<void> {
+    console.info('[party] OAuth started', { provider, purpose });
     const { ticket } = await this.send<{ ticket: string }>('POST', '/api/v1/auth/oauth/start', { provider, purpose, token }, 'OAuthTicket');
     for (let i = 0; i < 40; i++) {
       const s = await this.get<{ state: string; location: string; message: string }>(`/api/v1/auth/oauth/${ticket}`, 'OAuthStatus');
       if (s.state === 'redirect') {
+        console.info('[party] OAuth redirect ready', { provider, purpose });
         globalThis.location.assign(s.location);
         return;
       }
-      if (s.state === 'failed') throw new ApiError(502, 'oauth', s.message);
+      if (s.state === 'failed') {
+        console.error('[party] OAuth provider failed', { provider, purpose });
+        throw new ApiError(502, 'oauth', s.message || 'The instance could not link your account; try again');
+      }
       await new Promise((r) => setTimeout(r, 500));
     }
+    console.error('[party] OAuth timed out', { provider, purpose });
     throw new ApiError(504, 'oauth', 'The instance is taking too long to answer; try again');
   }
 

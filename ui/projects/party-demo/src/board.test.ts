@@ -19,6 +19,17 @@ function call(b: Board, method: string, path: string, body: Record<string, unkno
 }
 
 describe('demo seed', () => {
+  it('repairs empty legacy households and prevents deleting the last one', () => {
+    const state = seed(NOW); state.households = [];
+    const id = state.next.household;
+    const board = new Board(state, () => NOW);
+    expect(state.households).toEqual([{ id, name: 'My household' }]);
+    const response = route(board, 'DELETE', new URL(`/api/v1/households/${id}`, 'http://demo'), {});
+    expect(response.status).toBe(409);
+    expect(response.body).toMatchObject({ error: 'last_household' });
+    new Board(state, () => NOW);
+    expect(state.households).toHaveLength(1);
+  });
   it('builds through the board rules, signed in as Sam', () => {
     const s = seed(NOW);
     expect(s.people.map((p) => p.display_name)).toEqual(expect.arrayContaining(PERSONAS.map((p) => p.name)));
@@ -196,4 +207,14 @@ describe('yearly birthdays', () => {
     const dates = b.state.events.filter(e => e.series === s.id).map(e => new Date(e.start * 1000));
     expect(dates.map(d => [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours()])).toEqual([[2028, 2, 29, 12], [2029, 2, 28, 12], [2030, 2, 28, 12], [2031, 2, 28, 12], [2032, 2, 29, 12]]);
   });
+});
+
+
+it('manual reminders preview, notify in-app, and enforce cooldown in the demo', () => {
+  const b = new Board(seed(NOW), () => NOW);
+  const event = b.state.events.find(e => e.hosts.includes(b.state.session) && e.status === 'scheduled')!;
+  const path = `/api/v1/events/${event.id}/reminders`;
+  expect(call(b, 'GET', path).status).toBe(200);
+  expect(call(b, 'POST', path).status).toBe(200);
+  expect(call(b, 'POST', path).status).toBe(429);
 });

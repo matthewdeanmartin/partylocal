@@ -54,13 +54,15 @@ const FINDABLE: Record<Discoverable, string> = {
       </section>
       <section class="card narrow">
         <h2>Mastodon</h2>
+        @if (linkError()) { <p class="error" role="alert">{{ linkError() }}</p> }
+        @if (linking()) { <p role="status">Connecting to your instance…</p> }
         @for (h of me.identities; track h) {
           <p>{{ h }} <button type="button" class="link" (click)="unlink(h)">unlink</button></p>
         } @empty {
           <p class="aside">Link a Mastodon account to sign in with it and to get and answer messages from the bot.</p>
         }
         @for (p of api.status()?.providers; track p.id) {
-          <button type="button" class="secondary wide" (click)="link(p.id)">Link a {{ p.name }} account</button>
+          <button type="button" class="secondary wide" [disabled]="linking()" (click)="link(p.id)">Link a {{ p.name }} account</button>
         }
       </section>
       <section class="card narrow">
@@ -97,6 +99,8 @@ export class Profile implements OnInit {
   readonly findable = signal<Discoverable | null>(null);
   readonly saved = signal(false);
   readonly error = signal('');
+  readonly linkError = signal('');
+  readonly linking = signal(false);
   readonly current = signal('');
   readonly pin = signal('');
   readonly pinDone = signal(false);
@@ -107,7 +111,7 @@ export class Profile implements OnInit {
   readonly v = value;
 
   async ngOnInit(): Promise<void> {
-    await this.api.refresh().catch(() => undefined);
+    await this.api.refresh().catch(e => this.error.set(problem(e)));
   }
 
   async save(event: Event): Promise<void> {
@@ -148,10 +152,15 @@ export class Profile implements OnInit {
   }
 
   async link(provider: number): Promise<void> {
+    if (this.linking()) return;
+    this.linkError.set('');
+    this.linking.set(true);
     try {
       await this.api.startMastodon(provider, 'link');
     } catch (e) {
-      this.error.set(problem(e));
+      this.linkError.set(problem(e));
+    } finally {
+      this.linking.set(false);
     }
   }
 
@@ -183,7 +192,9 @@ export class Profile implements OnInit {
   }
 
   async everywhere(): Promise<void> {
-    await this.api.signOut(true).catch(() => undefined);
-    await this.router.navigateByUrl('/signin');
+    try {
+      await this.api.signOut(true);
+      await this.router.navigateByUrl('/signin');
+    } catch (e) { this.error.set(problem(e)); }
   }
 }

@@ -27,11 +27,16 @@ help:
 	  '' \
 	  'Board (ESP32-S3 N16R8; see DEPLOY.md for which one):' \
 	  'make certs       issue party.local from the household CA' \
-	  'make firmware    build only; TRANSPORT=http|https|http2 (default http), GATE=1 for the Sprint 0 gate' \
+	  'make firmware    build only; TRANSPORT=http|https|http2 (default https), GATE=1 for the Sprint 0 gate' \
 	  'make flash PORT=COMn MAC=xx:..   FIRST INSTALL / REPAVE: erases the whole board' \
 	  'make update PORT=COMn MAC=xx:..  app only; refuses unless the board already has our partition table'
 
-test: test-rust test-web
+test: test-rust test-web test-tools
+
+.PHONY: test-tools
+test-tools:
+	uv run --no-project python -m unittest discover -s tools -p test_manifest.py
+	node --test tools/check-assets.test.mjs
 
 test-rust:
 	cd $(API) && $(CARGO) test
@@ -99,7 +104,7 @@ run-bundle: web
 certs:
 	bash $(MINIFRAMEWORK)/tools/certs.sh $(API) party
 
-TRANSPORT ?= http
+TRANSPORT ?= https
 firmware: web
 	@case "$(TRANSPORT)" in http|https|http2) ;; *) echo 'TRANSPORT must be http, https or http2' >&2; exit 2;; esac
 	features="$(filter-out http,$(TRANSPORT))"; \
@@ -108,8 +113,8 @@ firmware: web
 
 flash:
 	@[ -n "$(PORT)" ] && [ -n "$(MAC)" ] || { echo 'Set PORT=COMn and MAC=<the board in DEPLOY.md>.' >&2; exit 2; }
-	"$(ESP_PYTHON)" tools/deploy-s3.py --port "$(PORT)" --expected-mac "$(MAC)" --replace
+	"$(ESP_PYTHON)" tools/deploy-s3.py --port "$(PORT)" --expected-mac "$(MAC)" --transport "$(TRANSPORT)" --replace
 
 update:
 	@[ -n "$(PORT)" ] && [ -n "$(MAC)" ] || { echo 'Set PORT=COMn and MAC=<the board in DEPLOY.md>.' >&2; exit 2; }
-	"$(ESP_PYTHON)" tools/deploy-s3.py --port "$(PORT)" --expected-mac "$(MAC)" --update
+	"$(ESP_PYTHON)" tools/deploy-s3.py --port "$(PORT)" --expected-mac "$(MAC)" --transport "$(TRANSPORT)" --update

@@ -287,6 +287,14 @@ repos, then a live publication.
 - `party/DEPLOY.md` runbook and the install guide part 2 (bot, Brevo, optional relay).
 - The acceptance run below.
 
+## Post-testing bug sprints
+
+See [October 31 bug sprints](bug-sprints-2026-10-31.md) for Sprints 14–17:
+visible errors/loading, Mastodon delivery/activity and manual reminders,
+HTTP/SRE reliability, and upcoming/past notices. The Sprint 16–17 implementation
+includes a visible service-status banner and error pages; operational setup and
+recovery steps are in [operations.md](operations.md).
+
 ## v0.1 acceptance
 
 1. A fresh board shows setup. The first visitor becomes admin with a PIN.

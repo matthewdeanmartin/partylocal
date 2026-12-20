@@ -47,6 +47,16 @@ describe('API session and polling', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it('logs failed requests without exposing paths, bodies or provider error text', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = new ApiError(502, 'oauth', 'secret-provider-response');
+    vi.spyOn(MfClient.prototype, 'send').mockRejectedValue(error);
+    await expect(api.send('POST', '/secret-ticket?token=secret-token', { pin: 'secret-pin' }, 'OAuthTicket')).rejects.toBe(error);
+    expect(log).toHaveBeenCalledWith('[party] request failed', expect.objectContaining({ operation: 'OAuthTicket', status: 502 }));
+    expect(JSON.stringify([debug.mock.calls, log.mock.calls])).not.toContain('secret-');
+  });
+
   it('polls at most once a minute and accepts the exact boundary', async () => {
     api.me.set(me);
     const get = vi.spyOn(api, 'get').mockResolvedValue(summary);

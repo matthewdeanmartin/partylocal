@@ -290,7 +290,7 @@ impl State {
             .max()
             .unwrap_or(0)
             .max(meta.next_audit);
-        Self {
+        let mut state = Self {
             next_person: next(meta.next_person, &mut parts.people.iter().map(|p| p.id)),
             next_household: next(
                 meta.next_household,
@@ -344,7 +344,19 @@ impl State {
             groups_admin_only: meta.groups_admin_only,
             commits: parts.commits,
             limits,
+        };
+        // Fresh boards and upgrades from an empty household list both need a
+        // usable home. Do not assign people: household membership grants access.
+        if state.households.is_empty() {
+            let id = state.next_household;
+            state.next_household += 1;
+            state.households.push(StoredHousehold {
+                id,
+                name: "My household".into(),
+                created: 0,
+            });
         }
+        state
     }
 
     /// Everything that isn't a row.
@@ -468,6 +480,7 @@ impl State {
     /// Records an admin or organizer action. The ring keeps the newest
     /// `Limits::audit`; each entry rewrites one block record.
     pub fn log(&mut self, actor: u32, action: &str, detail: impl Into<String>, now: u64) {
+        log::info!("action={} actor={} at={}", action, actor, now);
         let blocks = (self.limits.audit / AUDIT_BLOCK).max(1) as u64;
         let seq = self.next_audit;
         self.next_audit += 1;
@@ -909,6 +922,13 @@ impl State {
             .households
             .position(id)
             .ok_or_else(|| ApiError::not_found("No such household"))?;
+        if self.households.len() == 1 {
+            return Err(ApiError::new(
+                409,
+                "last_household",
+                "Keep at least one household. You can rename it instead.",
+            ));
+        }
         self.households.remove(i);
         for j in 0..self.people.len() {
             if self.people[j].household == id {

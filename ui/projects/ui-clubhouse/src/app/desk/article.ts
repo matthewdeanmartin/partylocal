@@ -5,6 +5,7 @@ import { blankAnswer, guestLimit, KIND_INFO, RsvpInput, STATUS_LABEL, toggle, wh
 import { Api, answerEvent, EventPage, loadEvent, problem, relative } from 'party-ng';
 import { InvitePanel } from '../../../../local/src/app/invite-panel';
 import { Theme } from '../theme';
+import { Reminders } from 'party-ng';
 
 /**
  * One event: the headline, a details box, who's coming, and the answer
@@ -12,7 +13,7 @@ import { Theme } from '../theme';
  */
 @Component({
   selector: 'ch-event',
-  imports: [RouterLink, InvitePanel],
+  imports: [RouterLink, InvitePanel, Reminders],
   template: `
     @let L = theme.t();
     @let R = L.reply;
@@ -125,6 +126,7 @@ import { Theme } from '../theme';
         @if (v.can_edit && e.status === 'scheduled') {
           <h2 class="rule">{{ L.invite }}</h2>
           <div class="classic"><party-invite-panel kind="event" [target]="e.id" /></div>
+          <party-reminders [event]="e.id" />
         }
       </article>
     } @else if (error()) { <p class="stop">{{ error() }}</p> }

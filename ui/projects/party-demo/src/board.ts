@@ -43,6 +43,7 @@ export interface DemoGroup {
 }
 
 export interface DemoEvent extends StoredEvent {
+  last_manual_reminder?: number;
   created: number;
   updated: number;
   created_by: number;
@@ -200,7 +201,13 @@ type Reply = { status: number; body: unknown };
 
 /** The fake board. `state` is mutated in place; the caller persists it. */
 export class Board {
-  constructor(public state: DemoState, private readonly clock: () => number = () => Math.floor(Date.now() / 1000)) {}
+  constructor(public state: DemoState, private readonly clock: () => number = () => Math.floor(Date.now() / 1000)) {
+    if (!state.households.length) {
+      const id = Math.max(1, state.next.household);
+      state.next.household = id + 1;
+      state.households.push({ id, name: 'My household' });
+    }
+  }
 
   get now(): number {
     return this.clock();
@@ -1033,6 +1040,9 @@ export class Board {
       .filter((n) => n.to === person)
       .slice(0, 50)
       .map((n) => ({
+        event_start: this.event(n.event)?.start ?? 0,
+        event_end: this.event(n.event) ? this.end(this.event(n.event)!) : 0,
+        event_status: this.event(n.event)?.status ?? '',
         id: n.id, kind: n.kind, event: n.event, event_title: this.event(n.event)?.title ?? '', group: n.group,
         group_name: this.group(n.group)?.name ?? '', actor_name: n.actor ? this.name(n.actor) : '', created: n.created, read: n.read, count: n.count,
       }));

@@ -44,6 +44,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut board_config = BoardConfig::s3(ssid, password, HOSTNAME);
     board_config.instance = "party";
+    // The TLS handshake worker never writes flash; move its 24 KiB stack
+    // to PSRAM so the internal 32 KiB serving stack has a contiguous block.
+    // The serving loop and party-out (NVS writers) stay in internal RAM.
+    board_config.psram_stacks = true;
     // The household CA, for outbound HTTPS to household boards.
     board_config.ca_pem =
         Some(concat!(include_str!("../../certs/household-ca.crt"), "\0").as_bytes());
@@ -82,10 +86,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.build = option_env!("PARTY_BUILD").unwrap_or("dev");
     // Mastodon sign-in: one client per trust anchor (esp-tls takes one or the
     // other); the network steps run on the worker below.
+    let origin = format!(
+        "{}://{HOSTNAME}.local",
+        if cfg!(feature = "https") {
+            "https"
+        } else {
+            "http"
+        }
+    );
     let oauth = Arc::new(OAuth::new(
         OAuthConfig {
             app_name: "party",
-            website: format!("http://{HOSTNAME}.local"),
+            website: origin.clone(),
             ..OAuthConfig::default()
         },
         kv,
@@ -93,7 +105,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(board.fetch_public()),
     ));
     app.attach_oauth(oauth);
-    app.set_origin(&format!("http://{HOSTNAME}.local"));
+    app.set_origin(&origin);
 
     let mut config = Config::new("party", format!("{HOSTNAME}.local"));
     config.body_limit = 8 * 1024;
@@ -108,7 +120,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         description: "Clubs and parties for the household and the people around it",
         board: "ESP32-S3 N16R8",
         hardware: &["led:rgb"],
-        links: &[("admin", "/admin")],
+        links: party::shoji::LINKS,
     };
     config.build = app.build;
     app.dev_origins = config.origins.clone();
@@ -132,7 +144,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     })?;
 
     let site = Site::new(config, Shared(app), board.platform(peripherals.temp_sensor));
-    log::info!("party ready: http://{HOSTNAME}.local/ (joining Wi-Fi)");
+    log::info!("party ready: {origin}/ (joining Wi-Fi)");
     board.serve(site, move |site| site.service.0.tick())
 }
 

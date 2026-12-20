@@ -24,6 +24,36 @@ function setup(canEdit = true) {
 }
 
 describe('full event management', () => {
+  it('selects the sole household for new events but preserves an edit location', async () => {
+    const { form, get, injector } = setup();
+    get.mockResolvedValue({ households: [{ id: 7, name: 'My household' }] } as never);
+    await form.reloadHouseholds(); expect(form.home()).toBe(0);
+    Object.defineProperty(form, 'id', { value: signal(''), configurable: true });
+    await form.reloadHouseholds(); expect(form.home()).toBe(7);
+    injector.destroy();
+  });
+  it('retains entered values after an outage and retries with the same revision', async () => {
+    const { form, send, injector } = setup(); await form.ngOnInit();
+    form.title.set('Two-day crafting'); form.about.set('Bring materials');
+    form.start.set('2026-10-30T17:00'); form.end.set('2026-11-01T17:00');
+    send.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await form.submit({ preventDefault() {} } as Event);
+    expect(form.error()).toContain('not responding'); expect(form.busy()).toBe(false);
+    expect(form.title()).toBe('Two-day crafting'); expect(form.about()).toBe('Bring materials');
+    expect(form.end()).toBe('2026-11-01T17:00');
+    await form.submit({ preventDefault() {} } as Event);
+    expect(send.mock.calls[1][2]).toEqual(send.mock.calls[0][2]);
+    expect(form.saved()).toBe('Event saved.'); injector.destroy();
+  });
+  it('distinguishes failed household loading from an empty list and permits retry', async () => {
+    const { form, get, injector } = setup();
+    get.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await form.reloadHouseholds();
+    expect(form.householdsError()).toContain('not responding');
+    await form.reloadHouseholds();
+    expect(form.householdsError()).toBe(''); expect(form.households()).toEqual([]);
+    injector.destroy();
+  });
   it('preserves access settings through an unrelated edit and reports success', async () => {
     const { form, send, injector } = setup();
     await form.ngOnInit(); form.title.set('Changed');

@@ -5,7 +5,13 @@ import {
   EventKind, EventList, EventSummary, EventView, GroupList, GroupView, KIND_INFO, MemberView, Module, NoticeView,
   PersonList, PersonView, Question, RsvpInput, RsvpView, SeriesView, Shift, Slot, TimeOption,
 } from 'party-core';
-import { Api } from './api';
+import { Api, ApiError } from './api';
+
+/** Only an explicit permission denial may hide an optional private section. */
+function denied<T>(error: unknown, fallback: T): T {
+  if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return fallback;
+  throw error;
+}
 
 export interface Overview {
   /** Events I'm going to, maybe, or waiting for. */
@@ -77,7 +83,7 @@ export async function loadGroup(api: Api, ref: string): Promise<GroupPage> {
   const [events, past, members] = await Promise.all([
     groupEvents(api, group.id),
     groupEvents(api, group.id, true),
-    api.get<{ members: MemberView[] }>(`/api/v1/groups/${group.id}/members`, 'MemberList').catch(() => ({ members: [] })),
+    api.get<{ members: MemberView[] }>(`/api/v1/groups/${group.id}/members`, 'MemberList').catch(e => denied(e, { members: [] })),
   ]);
   return { group, events: events.events, past: past.events, members: members.members };
 }
@@ -92,9 +98,9 @@ export interface EventPage {
 export async function loadEvent(api: Api, id: number): Promise<EventPage> {
   const view = await api.get<EventView>(`/api/v1/events/${id}`, 'EventView');
   const [rsvps, series] = await Promise.all([
-    api.get<{ rsvps: RsvpView[] }>(`/api/v1/events/${id}/rsvps`, 'RsvpList').then((r) => r.rsvps).catch(() => []),
+    api.get<{ rsvps: RsvpView[] }>(`/api/v1/events/${id}/rsvps`, 'RsvpList').then((r) => r.rsvps).catch(e => denied(e, [])),
     view.event.series
-      ? api.get<SeriesView>(`/api/v1/series/${view.event.series}`, 'SeriesView').catch(() => null)
+      ? api.get<SeriesView>(`/api/v1/series/${view.event.series}`, 'SeriesView').catch(e => denied(e, null))
       : Promise.resolve(null),
   ]);
   return { view, rsvps, series };
@@ -133,8 +139,7 @@ export async function markRead(api: Api, upTo = 0): Promise<void> {
 export function loadHouseholds(api: Api): Promise<{ id: number; name: string }[]> {
   return api
     .get<{ households: { id: number; name: string }[] }>('/api/v1/households', 'HouseholdList')
-    .then((h) => h.households)
-    .catch(() => []);
+    .then((h) => h.households);
 }
 
 export type Repeat = '' | 'weekly' | 'monthly-nth' | 'monthly-date' | 'yearly';

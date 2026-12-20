@@ -35,6 +35,21 @@ def partitions(table: bytes) -> dict:
     return found
 
 
+def transport(features: str) -> str:
+    enabled = set(features.split(','))
+    if 'http2' in enabled:
+        return 'http2'
+    return 'https' if 'https' in enabled else 'http'
+
+
+def require_transport(manifest: dict, expected: str) -> None:
+    if 'features' not in manifest:
+        raise ValueError('Manifest has no transport evidence; rebuild first')
+    actual = transport(manifest['features'])
+    if actual != expected:
+        raise ValueError(f'Image transport is {actual}, requested {expected}; rebuild with TRANSPORT={expected}')
+
+
 def main() -> None:
     embuild = Path(sys.argv[1])
     features = sys.argv[2] if len(sys.argv) > 2 else ""

@@ -6,12 +6,13 @@ import {
 } from 'party-core';
 import { Api, ApiError, problem } from '../api';
 import { InvitePanel } from '../invite-panel';
+import { Reminders } from 'party-ng';
 import { value } from './auth';
 
 /** One event: what, when, where, my answer, who's coming, host tools. */
 @Component({
   selector: 'party-event',
-  imports: [RouterLink, InvitePanel],
+  imports: [RouterLink, InvitePanel, Reminders],
   template: `
     @if (error()) { <p class="error card" role="alert">{{ error() }}</p> }
     @if (view(); as v) {
@@ -178,6 +179,7 @@ import { value } from './auth';
 
       @if (v.can_edit && active()) {
         <party-invite-panel kind="event" [target]="v.event.id" />
+        @if (v.event.status === 'scheduled') { <party-reminders [event]="v.event.id" /> }
         <section class="card">
           <h2>Host tools</h2>
           @if (v.event.when.length && !v.event.start) {

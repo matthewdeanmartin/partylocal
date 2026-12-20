@@ -575,6 +575,7 @@ impl State {
             format!("event {id} in group {group}"),
             now,
         );
+        self.event_activity(id, "created", now);
         Ok(id)
     }
 
@@ -636,6 +637,7 @@ impl State {
         // More room, or different plus-one rules: let the waitlist in.
         self.promote_waitlist(id, now);
         self.log(actor, "event.update", format!("event {id}"), now);
+        self.event_activity(id, if was_draft { "published" } else { "updated" }, now);
         Ok(affects)
     }
 
@@ -666,6 +668,9 @@ impl State {
             }
         }
         self.log(actor, "event.cancel", format!("event {id}"), now);
+        if was_scheduled {
+            self.event_activity(id, "cancelled", now);
+        }
         Ok(())
     }
 

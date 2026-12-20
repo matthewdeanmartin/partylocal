@@ -1,5 +1,6 @@
+import { noticeSections } from 'party-core';
 import { MobileEventTools, MobileMemberTools } from './social';
-import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, input, OnInit, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import {
   colour, count, EventSummary, EventView, GroupView, headline, initials, KIND_INFO, Me, NOTICE_TEXT, NoticeView, PersonView, RsvpInput,
@@ -9,6 +10,7 @@ import { answerFor, Api, EventPage, GroupPage, joinGroup, leaveGroup, loadEvent,
 import { Steps } from './steps';
 import { Toast } from './toast';
 import { View } from '../view';
+import { Reminders } from 'party-ng';
 
 const icon = (k: string) => KIND_INFO[k as keyof typeof KIND_INFO]?.icon ?? '📅';
 
@@ -18,6 +20,8 @@ const icon = (k: string) => KIND_INFO[k as keyof typeof KIND_INFO]?.icon ?? '�
   imports: [RouterLink],
   template: `
     <header class="head"><div><small>{{ plans().length }} coming up</small><h1>Plans</h1></div></header>
+    @if (loading()) { <p role="status">Loading plans…</p> }
+    @if (error()) { <p role="alert">{{ error() }} <button type="button" (click)="ngOnInit()">Try again</button></p> }
     <ol class="timeline">
       @for (d of days(); track d.label) {
         <li class="day"><h2><span>{{ d.num }}</span>{{ d.label }}</h2>
@@ -30,12 +34,14 @@ const icon = (k: string) => KIND_INFO[k as keyof typeof KIND_INFO]?.icon ?? '�
           }
         </li>
       } @empty {
-        <li class="none">Nothing yet. Swipe right on something in the deck!</li>
+        @if (!loading() && !error()) { <li class="none">Nothing yet. Swipe right on something in the deck!</li> }
       }
     </ol>
   `,
 })
 export class Plans implements OnInit {
+  readonly loading = signal(true);
+  readonly error = signal('');
   private readonly api = inject(Api);
   readonly plans = signal<EventSummary[]>([]);
   readonly icon = icon;
@@ -44,14 +50,22 @@ export class Plans implements OnInit {
     for (const e of this.plans()) {
       const d = e.start ? new Date(e.start * 1000) : null;
       const k = d ? d.toDateString() : 'tbd';
-      if (!map.has(k)) map.set(k, { label: d ? d.toLocaleDateString(undefined, { weekday: 'long', month: 'short' }) : 'Time to be decided', num: d ? String(d.getDate()) : '?', events: [] });
+      if (!map.has(k)) map.set(k, { label: d ? d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', year: 'numeric' }) : 'Time to be decided', num: d ? String(d.getDate()) : '?', events: [] });
       map.get(k)!.events.push(e);
     }
     return [...map.values()];
   });
 
   async ngOnInit(): Promise<void> {
-    this.plans.set((await loadOverview(this.api).catch(() => null))?.plans ?? []);
+    this.loading.set(true);
+    this.error.set('');
+    try {
+      this.plans.set((await loadOverview(this.api)).plans);
+    } catch (e) {
+      this.error.set(problem(e));
+    } finally {
+      this.loading.set(false);
+    }
   }
 
   tint(id: number): string {
@@ -72,6 +86,8 @@ export class Plans implements OnInit {
   selector: 'deck-groups',
   imports: [RouterLink],
   template: `
+    @if (loading()) { <p role="status">Loading...</p> }
+    @if (error()) { <p role="alert">{{ error() }} <button type="button" (click)="ngOnInit()">Try again</button></p> }
     <header class="head"><div><small>{{ mine().length }} yours</small><h1>Groups</h1></div><a routerLink="/m/groups/new" class="bell" aria-label="New group">＋</a></header>
     <div class="tiles-grid">
       @for (g of mine(); track g.id) {
@@ -92,6 +108,8 @@ export class Plans implements OnInit {
   `,
 })
 export class Groups implements OnInit {
+  readonly loading = signal(true);
+  readonly error = signal('');
   private readonly api = inject(Api);
   readonly mine = signal<GroupView[]>([]);
   readonly others = signal<GroupView[]>([]);
@@ -99,9 +117,12 @@ export class Groups implements OnInit {
   readonly count = count;
 
   async ngOnInit(): Promise<void> {
-    const o = await loadOverview(this.api).catch(() => null);
-    this.mine.set(o?.mine ?? []);
-    this.others.set(o?.others ?? []);
+    this.loading.set(true); this.error.set('');
+    try {
+      const o = await loadOverview(this.api);
+      this.mine.set(o.mine); this.others.set(o.others);
+    } catch (e) { this.error.set(problem(e)); }
+    finally { this.loading.set(false); }
   }
 
   tint(id: number): string {
@@ -193,7 +214,7 @@ export class Group implements OnInit {
 /** One event, full screen: a hero, the facts, faces, and the answer bar. */
 @Component({
   selector: 'deck-event',
-  imports: [RouterLink, Steps, MobileEventTools],
+  imports: [RouterLink, Steps, MobileEventTools, Reminders],
   template: `
     @if (page(); as p) {
       @let v = p.view;
@@ -225,6 +246,7 @@ export class Group implements OnInit {
           @if (!going().length) { <p class="none">Be the first!</p> }
         </div>
         @if (v.can_edit) {
+          @if (v.event.status === 'scheduled') { <party-reminders [event]="v.event.id" /> }
           <h2 class="section">Host</h2>
           <div class="row-buttons">
             <a class="ghost" [routerLink]="['/m/new']" [queryParams]="{ edit: e.id }">Edit</a>
@@ -323,31 +345,49 @@ export class EventScreen implements OnInit {
 @Component({
   selector: 'deck-inbox',
   imports: [RouterLink],
+  styles: [`h2, p { margin-left: 20px; margin-right: 20px; }`],
   template: `
+    @if (loading()) { <p role="status">Loading...</p> }
+    @if (error()) { <p role="alert">{{ error() }} <button type="button" (click)="ngOnInit()">Try again</button></p> }
     <header class="head"><div><small>{{ unread() }} unread</small><h1>Inbox</h1></div>
       @if (unread()) { <button type="button" class="bell" (click)="readAll()" aria-label="Mark all read">✓</button> }</header>
-    <ul class="feed">
-      @for (n of notices(); track n.id) {
+    @for (section of sections(); track section.title) {
+      <h2>{{ section.title }}</h2>
+      @if (section.title === 'Other') { <p>Undated events, unavailable events and group notices.</p> }
+      <ul class="feed">
+      @for (n of section.notices; track n.id) {
         <li [class.unread]="!n.read"><a [routerLink]="n.event ? ['/m/e', n.event] : ['/m/groups']">
           <span class="face" [style.background]="tint(n.group)">{{ n.actor_name ? initials(n.actor_name) : '🎉' }}</span>
           <span><b>{{ text(n) }}</b><small>{{ rel(n.created) }}</small></span></a></li>
-      } @empty { <li class="none">All quiet.</li> }
-    </ul>
+      }
+      </ul>
+    } @empty { @if (!loading() && !error()) { <p class="none">All quiet.</p> } }
   `,
 })
 export class Inbox implements OnInit {
+  readonly loading = signal(true);
+  readonly error = signal('');
   private readonly api = inject(Api);
   readonly notices = signal<NoticeView[]>([]);
+  readonly now = signal(Date.now() / 1000);
+  readonly sections = computed(() => noticeSections(this.notices(), this.now()));
+  constructor() {
+    const timer = setInterval(() => this.now.set(Date.now() / 1000), 30_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+  }
   readonly unread = computed(() => this.notices().filter((n) => !n.read).length);
   readonly initials = initials;
 
   async ngOnInit(): Promise<void> {
-    this.notices.set(await loadNotices(this.api).catch(() => []));
+    this.loading.set(true); this.error.set('');
+    try { this.notices.set(await loadNotices(this.api)); }
+    catch (e) { this.error.set(problem(e)); }
+    finally { this.loading.set(false); }
   }
 
   async readAll(): Promise<void> {
-    await markRead(this.api);
-    await this.ngOnInit();
+    try { await markRead(this.api); await this.ngOnInit(); }
+    catch (e) { this.error.set(problem(e)); }
   }
 
   text(n: NoticeView): string {
@@ -428,7 +468,8 @@ export class Profile implements OnInit {
   }
 
   async search(q: string): Promise<void> {
-    this.people.set(await loadPeople(this.api, q).catch(() => []));
+    try { this.people.set(await loadPeople(this.api, q)); }
+    catch (e) { this.error.set(problem(e)); this.toast.say(problem(e)); }
   }
 
   edit(field: string, label: string, value: string): void {

@@ -17,3 +17,11 @@ it('keeps full group forms available on phones', () => {
   expect(view.settle('/groups/book-club/bulk')).toBeNull();
   expect(view.settle('/people/7')).toBe('/m/people/7');
 });
+
+it('does not restart an invitation navigation on a phone', () => {
+  vi.stubGlobal('localStorage', { getItem: () => 'phone' });
+  const view = runInInjectionContext(Injector.create({ providers: [{ provide: Router, useValue: {} }] }), () => new View());
+  expect(view.settle('/invite/test-token')).toBeNull();
+  expect(view.settle('/invite/test-token?from=email')).toBeNull();
+  expect(view.settle('/')).toBe('/m');
+});

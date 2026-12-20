@@ -395,6 +395,7 @@ impl State {
         }
         r.updated = now;
         self.put_rsvp(id, r)?;
+        self.event_activity(id, "an attendance response changed", now);
         if actor != person {
             self.notify(person, "answered_for", id, actor, now);
         }

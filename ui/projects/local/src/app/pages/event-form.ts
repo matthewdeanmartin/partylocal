@@ -94,6 +94,10 @@ type Repeat = '' | 'weekly' | 'monthly-nth' | 'monthly-date' | 'yearly';
                 <option value="0">Pick a household</option>
                 @for (h of households(); track h.id) { <option [value]="h.id" [selected]="h.id === home()">{{ h.name }}</option> }
               </select></label>
+            <p>Households are set up by an admin in <a routerLink="/admin" target="_blank" rel="noopener">Admin → Households</a>.</p>
+            @if (householdsError()) { <p role="alert">{{ householdsError() }}</p> }
+            @if (!households().length && !householdsError()) { <p>No households available. Choose “A place” and type the name/address instead.</p> }
+            <button type="button" (click)="reloadHouseholds()">Refresh households</button>
           }
           <label>Map link <small>optional, https:// or http://</small><input type="url" maxlength="300" [value]="map()" (input)="map.set(v($event))" /></label>
           @if (whereKind() !== 'tbd') {
@@ -314,6 +318,7 @@ export class EventForm implements OnInit {
   readonly every = signal(1);
   readonly window = signal(4);
   readonly households = signal<{ id: number; name: string }[]>([]);
+  readonly householdsError = signal('');
   readonly error = signal('');
   readonly busy = signal(false);
   private rev = 0;
@@ -360,11 +365,17 @@ export class EventForm implements OnInit {
     return raw.split(',').map((s) => s.trim()).filter(Boolean);
   }
 
+  async reloadHouseholds(): Promise<void> {
+    this.householdsError.set('');
+    try {
+      const result = await this.api.get<{ households: { id: number; name: string }[] }>('/api/v1/households', 'HouseholdList');
+      this.households.set(result.households);
+      if (!this.id() && !this.home() && result.households.length === 1) this.home.set(result.households[0].id);
+    } catch (error) { this.householdsError.set(problem(error)); }
+  }
+
   async ngOnInit(): Promise<void> {
-    this.api
-      .get<{ households: { id: number; name: string }[] }>('/api/v1/households', 'HouseholdList')
-      .then((h) => this.households.set(h.households))
-      .catch(() => undefined);
+    void this.reloadHouseholds();
     if (this.series()) this.repeat.set('weekly');
     if (!this.id()) {
       try {

@@ -95,7 +95,7 @@ export function installDemo(): void {
   globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = input instanceof Request ? input.url : String(input);
     const url = new URL(raw, location.href);
-    const ours = url.origin === location.origin && (url.pathname.startsWith('/api/v1/') || url.pathname.startsWith('/cal/'));
+    const ours = url.origin === location.origin && (url.pathname.startsWith('/api/v1/') || url.pathname.startsWith('/cal/') || url.pathname === '/.well-known/ops/health');
     return ours ? answer(url, input instanceof Request ? { method: input.method, ...init } : init) : real(input, init);
   };
   // Another tab (maybe another UI) changed the data: pick it up.

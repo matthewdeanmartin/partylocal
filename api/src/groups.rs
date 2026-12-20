@@ -255,6 +255,7 @@ impl State {
             members_create_events: false,
         });
         self.log(actor, "group.create", format!("group {id}"), now);
+        self.group_activity(id, "created", now);
         Ok(id)
     }
 
@@ -306,6 +307,7 @@ impl State {
         next.updated = now;
         *self.groups.get_mut(id).expect("checked above") = next;
         self.log(actor, "group.update", format!("group {id}"), now);
+        self.group_activity(id, "updated", now);
         Ok(())
     }
 

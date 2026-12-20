@@ -1,5 +1,5 @@
 import { Component, computed, input, output } from '@angular/core';
-import { colour, EventSummary, KIND_INFO, TimeOption } from 'party-core';
+import { colour, EventSummary, KIND_INFO, TimeOption, overlapsDay, weekSegment } from 'party-core';
 import { dayStart, hhmm, sameDay, secs } from './cal-state';
 
 const MARK: Record<string, string> = { going: '✓', maybe: '?', no: '✗', waitlist: '⏳' };
@@ -65,7 +65,7 @@ export class Month {
 
   on(day: Date): EventSummary[] {
     return this.events()
-      .filter((e) => e.start && sameDay(new Date(e.start * 1000), day))
+      .filter((e) => overlapsDay(e, day))
       .sort((a, b) => a.start - b.start);
   }
 
@@ -132,7 +132,7 @@ export class Month {
             @for (h of hours; track h) { <button type="button" class="slot" (click)="create.emit(at(day, h))" [attr.aria-label]="'New event ' + head(day) + ' ' + label(h)"></button> }
             @for (e of on(day); track e.id) {
               <button type="button" class="block" draggable="true" (dragstart)="$any($event).dataTransfer.setData('text/plain', '' + e.id)"
-                [style.--c]="tint(e.group)" [style.top.px]="top(e)" [style.height.px]="height(e)" [attr.data-s]="e.my_status || 'none'"
+                [style.--c]="tint(e.group)" [style.top.px]="top(e, day)" [style.height.px]="height(e, day)" [attr.data-s]="e.my_status || 'none'"
                 [class.off]="e.status === 'cancelled'" (click)="open.emit(e.id)">
                 <b>{{ e.title }}</b><small>{{ time(e.start) }}{{ e.end ? '–' + time(e.end) : '' }} · {{ e.group_name }}</small>
               </button>
@@ -161,17 +161,15 @@ export class Week {
   });
 
   on(day: Date): EventSummary[] {
-    return this.events().filter((e) => e.start && sameDay(new Date(e.start * 1000), day));
+    return this.events().filter((e) => overlapsDay(e, day));
   }
 
-  top(e: EventSummary): number {
-    const d = new Date(e.start * 1000);
-    return Math.max(0, (d.getHours() + d.getMinutes() / 60 - 7) * 36);
+  top(e: EventSummary, day: Date): number {
+    return weekSegment(e, day).top;
   }
 
-  height(e: EventSummary): number {
-    const len = (e.end > e.start ? e.end - e.start : 3 * 3600) / 3600;
-    return Math.max(22, len * 36 - 2);
+  height(e: EventSummary, day: Date): number {
+    return weekSegment(e, day).height;
   }
 
   drop(ev: DragEvent, day: Date): void {
@@ -242,7 +240,7 @@ export class Agenda {
   });
 
   head(d: Date): string {
-    return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long' });
+    return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', year: 'numeric' });
   }
 
   isToday(d: Date): boolean {

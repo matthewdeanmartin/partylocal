@@ -35,11 +35,8 @@ fn request(
     if (200..300).contains(&reply.status) {
         Ok(reply.body)
     } else {
-        let detail: String = String::from_utf8_lossy(&reply.body)
-            .chars()
-            .take(160)
-            .collect();
-        Err(format!("HTTP {}: {detail}", reply.status))
+        // Provider bodies may echo credentials or private message content.
+        Err(format!("HTTP {}", reply.status))
     }
 }
 
@@ -75,6 +72,7 @@ impl App {
     /// sleeps a little when there wasn't). Blocks for HTTP: call it from a
     /// worker thread, never the serving loop.
     pub fn work(&self, f: &Fetchers<'_>) -> bool {
+        *self.worker_seen.lock().unwrap_or_else(|e| e.into_inner()) = miniframework::uptime_ms();
         if self.oauth.as_ref().is_some_and(|o| o.run_once()) {
             return true;
         }
@@ -130,6 +128,7 @@ impl App {
                     }
                 })
         });
+        log::info!("mail configuration check: success={}", outcome.is_ok());
         self.record("mail check", |s| {
             if let Some(mm) = s
                 .channel_mut(MAIL)
@@ -175,6 +174,7 @@ impl App {
         .and_then(|body| {
             wire::decode::<RemoteAccount>(Format::Json, &body).map_err(|e| e.to_string())
         });
+        log::info!("bot configuration check: success={}", outcome.is_ok());
         self.record("bot check", |s| {
             if let Some(bb) = s
                 .channel_mut(BOT)
@@ -220,6 +220,28 @@ impl App {
             }
             (job, s.mail().cloned(), s.bot().cloned())
         };
+        if !self.lock().state.delivery_allowed(&job) {
+            log::warn!(
+                "delivery suppressed: id={} access or preferences changed",
+                job.id
+            );
+            self.record("delivery suppressed", |s| {
+                if let Some(j) = s.jobs.get_mut(job.id) {
+                    j.state = "suppressed".into();
+                    j.error = "Delivery suppressed: access or preferences changed".into();
+                    j.text.clear();
+                    j.thread_parts.clear();
+                    j.ics.clear();
+                }
+            });
+            return true;
+        }
+        log::info!(
+            "delivery attempt: id={} kind={} attempt={}",
+            job.id,
+            job.kind,
+            job.attempts + 1
+        );
         let result = match job.kind.as_str() {
             "mail" => {
                 let m = mail.expect("next_job checks it");
@@ -235,18 +257,77 @@ impl App {
                     ],
                     &body,
                 )
-                .map(drop)
+                .map(|_| (String::new(), true))
             }
             _ => {
                 let b = bot.expect("next_job checks it");
-                post_dm(f.for_trust(&b.trust), &b.instance, &b.token, &job)
+                self.post_thread_part(f.for_trust(&b.trust), &b, job.clone())
             }
         };
         if let Err(e) = &result {
-            log::warn!("delivery {} ({}): {e}", job.id, job.kind);
+            let _ = e;
+            log::warn!("delivery failed: id={} kind={}", job.id, job.kind);
         }
-        self.record("delivery", |s| s.job_done(job.id, result, now));
+        self.record("delivery", |s| match result {
+            Ok((remote_id, complete)) => {
+                if let Some(j) = s.jobs.get_mut(job.id) {
+                    j.remote_id = remote_id;
+                    if j.kind != "mail" {
+                        j.thread_next += 1;
+                    }
+                }
+                if complete {
+                    s.job_done(job.id, Ok(()), now);
+                }
+            }
+            Err(error) => s.job_done(job.id, Err(error), now),
+        });
         true
+    }
+
+    /// Commit the plan before sending, and one part per worker step. A failed
+    /// commit after a remote acceptance retries the same part/idempotency key.
+    fn post_thread_part(
+        &self,
+        fetch: &dyn Fetch,
+        bot: &crate::messages::StoredBot,
+        mut job: StoredJob,
+    ) -> Result<(String, bool), String> {
+        let target = format!("{}#{}", bot.instance, bot.account_id);
+        if job.thread_parts.is_empty() {
+            let (limit, url_length) = status_limits(fetch, &bot.instance)?;
+            job.thread_parts = split_thread(
+                &job.text,
+                if job.kind == "public" { "" } else { &job.to },
+                limit,
+                url_length,
+            )?;
+            job.thread_target = target.clone();
+            self.mutate(|inner| {
+                let saved = inner
+                    .state
+                    .jobs
+                    .get_mut(job.id)
+                    .ok_or_else(|| ApiError::not_found("Delivery disappeared"))?;
+                saved.thread_parts = job.thread_parts.clone();
+                saved.thread_target = target.clone();
+                Ok(())
+            })
+            .map_err(|_| "Could not save the thread plan; nothing posted".to_string())?;
+        }
+        if job.thread_target != target {
+            return Err("Bot account changed; cannot continue this delivery thread".into());
+        }
+        let index = job.thread_next as usize;
+        if index > 0 && job.remote_id.is_empty() {
+            return Err("Saved thread is missing its preceding post ID".into());
+        }
+        let part = job
+            .thread_parts
+            .get(index)
+            .ok_or("Invalid saved thread progress")?;
+        let id = post_status(fetch, &bot.instance, &bot.token, &job, part)?;
+        Ok((id, index + 1 == job.thread_parts.len()))
     }
 
     /// The bot's mentions since its cursor, run as commands.
@@ -289,6 +370,7 @@ impl App {
                 .map(|m| m.items)
                 .map_err(|e| e.to_string())
         });
+        log::debug!("bot poll completed: success={}", outcome.is_ok());
         match outcome {
             Ok(batch) => {
                 let batch: Vec<Mention> = batch;
@@ -324,7 +406,8 @@ impl App {
         };
         let result = crate::publish::push(f.public, &setup, &files, &changed, &removed);
         if let Err(e) = &result {
-            log::warn!("publication: {e}");
+            let _ = e;
+            log::warn!("publication failed");
         }
         self.record("publication", |s| s.publication_done(&files, result, now));
         true
@@ -333,17 +416,42 @@ impl App {
 
 /// Posts a direct status (`@handle text`). The Idempotency-Key makes a
 /// retry after a timeout a no-op on the instance.
-fn post_dm(fetch: &dyn Fetch, instance: &str, token: &str, job: &StoredJob) -> Result<(), String> {
+fn post_status(
+    fetch: &dyn Fetch,
+    instance: &str,
+    token: &str,
+    job: &StoredJob,
+    part: &str,
+) -> Result<String, String> {
     let body = wire::to_vec(
         Format::Json,
         &StatusPost {
-            status: job.text.chars().take(480).collect(),
-            visibility: "direct".into(),
+            status: part.to_string(),
+            in_reply_to_id: if job.thread_next == 0 {
+                None
+            } else {
+                Some(job.remote_id.clone())
+            },
+            visibility: if job.kind == "public" {
+                "public"
+            } else {
+                "direct"
+            }
+            .into(),
         },
     )
     .map_err(|e| e.to_string())?;
     let auth = format!("Bearer {token}");
-    let key = format!("party-{}-{}", job.id, job.created);
+    let key = if job.idempotency_key.is_empty() {
+        format!("party-{}-{}", job.id, job.created)
+    } else {
+        job.idempotency_key.clone()
+    };
+    let key = if job.thread_next == 0 {
+        key
+    } else {
+        format!("{key}-part-{}", job.thread_next)
+    };
     request(
         fetch,
         "POST",
@@ -356,5 +464,162 @@ fn post_dm(fetch: &dyn Fetch, instance: &str, token: &str, job: &StoredJob) -> R
         ],
         &body,
     )
-    .map(drop)
+    .and_then(|body| {
+        let posted = wire::decode::<PostedStatus>(Format::Json, &body)
+            .map_err(|_| "Invalid status response from instance".to_string())?;
+        if posted.id.is_empty() {
+            return Err("Instance returned no status ID; thread cannot continue".into());
+        }
+        Ok(posted.id)
+    })
+}
+
+miniframework::message! {
+    struct PostedStatus { 1 id: String, }
+}
+
+miniframework::message! {
+    struct InstanceLimits { 1 configuration: Option<InstanceConfiguration>, }
+}
+miniframework::message! {
+    struct InstanceConfiguration { 1 statuses: Option<StatusLimits>, }
+}
+miniframework::message! {
+    struct StatusLimits { 1 max_characters: u32, 2 characters_reserved_per_url: u32, }
+}
+
+fn status_limits(fetch: &dyn Fetch, instance: &str) -> Result<(usize, usize), String> {
+    let headers = [("Accept", "application/json")];
+    let body = match request(
+        fetch,
+        "GET",
+        &format!("{instance}/api/v2/instance"),
+        &headers,
+        &[],
+    ) {
+        Err(error) if error == "HTTP 404" => request(
+            fetch,
+            "GET",
+            &format!("{instance}/api/v1/instance"),
+            &headers,
+            &[],
+        )?,
+        result => result?,
+    };
+    let limits = wire::decode::<InstanceLimits>(Format::Json, &body)
+        .ok()
+        .and_then(|i| i.configuration)
+        .and_then(|c| c.statuses)
+        .ok_or("Instance did not provide posting limits; nothing posted")?;
+    if limits.max_characters == 0
+        || limits.characters_reserved_per_url == 0
+        || limits.characters_reserved_per_url > limits.max_characters.min(5000)
+    {
+        return Err("Instance returned invalid posting limits; nothing posted".into());
+    }
+    Ok((
+        limits.max_characters.min(5000) as usize,
+        limits.characters_reserved_per_url as usize,
+    ))
+}
+
+/// Count plain text conservatively as Unicode scalars (never UTF-8 bytes).
+/// Keep URLs whole using the advertised reserved length. Repeat the sole DM
+/// recipient on every part, so no continuation accidentally becomes public.
+fn split_thread(
+    text: &str,
+    recipient: &str,
+    limit: usize,
+    url_length: usize,
+) -> Result<Vec<String>, String> {
+    let prefix = if recipient.is_empty() {
+        String::new()
+    } else {
+        format!("{recipient} ")
+    };
+    let text = text.strip_prefix(&prefix).unwrap_or(text);
+    let budget = limit
+        .checked_sub(prefix.chars().count())
+        .filter(|n| *n > 0)
+        .ok_or("The recipient mention leaves no room for message text")?;
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut used = 0;
+    for word in text.split_whitespace() {
+        let url = word.starts_with("https://") || word.starts_with("http://");
+        let cost = if url {
+            url_length
+                + word
+                    .chars()
+                    .rev()
+                    .take_while(|c| ".,!?;:)]}\"\'".contains(*c))
+                    .count()
+        } else {
+            word.chars().count()
+        };
+        if url && cost > budget {
+            return Err("The instance limit cannot fit a URL and recipient".into());
+        }
+        if !current.is_empty() && used + 1 + cost > budget {
+            parts.push(format!("{prefix}{current}"));
+            current.clear();
+            used = 0;
+        }
+        if !current.is_empty() {
+            current.push(' ');
+            used += 1;
+        }
+        if cost <= budget {
+            current.push_str(word);
+            used += cost;
+        } else {
+            // An unusually long unbroken word still must not be truncated.
+            for ch in word.chars() {
+                if used == budget {
+                    parts.push(format!("{prefix}{current}"));
+                    current.clear();
+                    used = 0;
+                }
+                current.push(ch);
+                used += 1;
+            }
+        }
+    }
+    if !current.is_empty() {
+        parts.push(format!("{prefix}{current}"));
+    }
+    if parts.is_empty() {
+        return Err("Cannot post an empty message".into());
+    }
+    if parts.len() > 128 {
+        return Err("Message requires more than 128 thread parts".into());
+    }
+    Ok(parts)
+}
+
+#[cfg(test)]
+mod thread_tests {
+    use super::*;
+    #[test]
+    fn threads_preserve_long_unicode_text_urls_and_private_recipient() {
+        let text = format!(
+            "@alice@home.local {} https://party.local/e/123",
+            "🦀".repeat(500)
+        );
+        let parts = split_thread(&text, "@alice@home.local", 140, 23).unwrap();
+        assert!(parts.len() > 3);
+        assert!(parts
+            .iter()
+            .all(|p| p.starts_with("@alice@home.local ") && p.chars().count() <= 140));
+        assert_eq!(
+            parts.iter().map(|p| p.matches('🦀').count()).sum::<usize>(),
+            500
+        );
+        assert!(parts.last().unwrap().ends_with("https://party.local/e/123"));
+        let long_url = format!("https://party.local/{}", "x".repeat(400));
+        assert_eq!(
+            split_thread(&long_url, "", 140, 23).unwrap(),
+            vec![long_url]
+        );
+    }
 }

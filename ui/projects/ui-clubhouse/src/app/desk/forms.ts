@@ -1,7 +1,7 @@
 import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { EventKind, EventView, fromLocalInput, GroupView, KIND_INFO, Me, Module, MODULE_LABEL, toLocalInput } from 'party-core';
-import { Api, editBringList, needsStructuredBring, editFirstQuestion, blankDraft, draftFrom, EventDraft, hostable, loadHouseholds, loadOverview, problem, saveEvent, withTimePoll, withKind } from 'party-ng';
+import { Api, editBringList, needsStructuredBring, editFirstQuestion, blankDraft, draftFrom, EventDraft, hostable, loadOverview, problem, saveEvent, withTimePoll, withKind } from 'party-ng';
 import { Theme } from '../theme';
 import { View } from '../view';
 
@@ -47,6 +47,13 @@ import { View } from '../view';
         <select class="blank" [value]="d.where_kind" (change)="set({ where_kind: $any(val($event)) })" aria-label="Where"><option value="place">{{ P.where.place }}</option><option value="home">{{ P.where.home }}</option><option value="tbd">{{ P.where.tbd }}</option></select>
         @if (d.where_kind === 'place') { <input class="blank wide" [value]="d.place" (input)="set({ place: val($event) })" [placeholder]="P.placeHint" aria-label="Place" /> }
         @if (d.where_kind === 'home') { <select class="blank" [value]="d.home" (change)="set({ home: +val($event) })" aria-label="Household"><option value="0">{{ P.whichHome }}</option>@for (h of homes(); track h.id) { <option [value]="h.id" [selected]="h.id === d.home">{{ h.name }}</option> }</select> }
+        @if (d.where_kind === 'home') {
+          <span class="small">Households are set up by an admin in <a routerLink="/admin" target="_blank" rel="noopener">Admin → Households</a>.</span>
+          @if (homesError()) { <span role="alert">{{ homesError() }}</span> }
+          @if (!homes().length && !homesError()) { <span>No households available. Choose a place and type the name/address instead.</span> }
+          <button type="button" (click)="reloadHomes()">Refresh households</button>
+          <button type="button" (click)="set({ where_kind: 'place', home: 0 })">Use a place instead</button>
+        }
         @if (d.where_kind !== 'tbd') { (<input class="blank" [value]="d.address" (input)="set({ address: val($event) })" [placeholder]="P.addressHint" aria-label="Address" />) }.
         {{ P.places }}
         <select class="blank" [value]="d.capacity ? 'limited' : 'unlimited'" (change)="set({ capacity: val($event) === 'limited' ? d.capacity || 12 : 0 })" aria-label="Capacity"><option value="unlimited">{{ P.placesUnlimited }}</option><option value="limited">{{ P.placesLimited }}</option></select>
@@ -83,6 +90,7 @@ export class NewEvent implements OnInit {
   private readonly router = inject(Router);
   readonly groups = signal<GroupView[]>([]);
   readonly homes = signal<{ id: number; name: string }[]>([]);
+  readonly homesError = signal('');
   readonly group = signal(0);
   readonly timeTbd = signal(false);
   readonly draft = signal<EventDraft>(blankDraft('party', nextSaturday()));
@@ -101,8 +109,17 @@ export class NewEvent implements OnInit {
   });
   readonly bringText = computed(() => this.draft().bring.map((s) => (s.count > 1 ? `${s.name} x${s.count}` : s.name)).join(', '));
 
+  async reloadHomes(): Promise<void> {
+    this.homesError.set('');
+    try {
+      const result = await this.api.get<{ households: { id: number; name: string }[] }>('/api/v1/households', 'HouseholdList');
+      this.homes.set(result.households);
+      if (!this.editId() && !this.draft().home && result.households.length === 1) this.set({ home: result.households[0].id });
+    } catch (error) { this.homesError.set(problem(error)); }
+  }
+
   async ngOnInit(): Promise<void> {
-    void loadHouseholds(this.api).then((h) => this.homes.set(h));
+    void this.reloadHomes();
     try {
       if (this.editId()) {
         const v = await this.api.get<EventView>(`/api/v1/events/${this.editId()}`, 'EventView');
@@ -203,6 +220,7 @@ export class NewEvent implements OnInit {
 
   async send(e: Event): Promise<void> {
     e.preventDefault();
+    if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
     try {

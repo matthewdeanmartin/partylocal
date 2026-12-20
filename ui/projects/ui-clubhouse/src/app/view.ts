@@ -53,7 +53,8 @@ export class View {
     const want = this.initial();
     if (want === 'phone' && !phone) {
       if (/^\/groups\/[^/]+\//.test(url)) return null;
-      return map(url, TO_PHONE, url === '/' ? '/m' : url);
+      const destination = map(url, TO_PHONE, url === '/' ? '/m' : url);
+      return destination === url ? null : destination;
     }
     if (want === 'desk' && phone && read() === 'desk') return map(url, TO_DESK, '/');
     return null;

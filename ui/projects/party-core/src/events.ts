@@ -151,6 +151,9 @@ export interface SeriesView {
 }
 
 export interface NoticeView {
+  event_start?: number;
+  event_end?: number;
+  event_status?: string;
   id: number;
   kind: string;
   event: number;
@@ -224,12 +227,12 @@ export function fromLocalInput(value: string): number {
 export function when(start: number, end = 0): string {
   if (!start) return 'Time not yet determined';
   const s = new Date(start * 1000);
-  const day = s.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  const day = s.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
   const time = (d: Date) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
   if (!end || end <= start) return `${day}, ${time(s)}`;
   const e = new Date(end * 1000);
   const sameDay = e.toDateString() === s.toDateString();
-  return sameDay ? `${day}, ${time(s)}–${time(e)}` : `${day}, ${time(s)} – ${e.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} ${time(e)}`;
+  return sameDay ? `${day}, ${time(s)}–${time(e)}` : `${day}, ${time(s)} – ${e.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} ${time(e)}`;
 }
 
 /** "4 going · 2 maybe" / "4 of 10 places". */

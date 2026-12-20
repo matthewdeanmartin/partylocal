@@ -21,6 +21,12 @@ describe('datetime-local round trip', () => {
 });
 
 describe('labels', () => {
+  it('distinguishes annual occurrences and includes both years across New Year', () => {
+    const at = (year: number) => new Date(year, 9, 30, 17).getTime() / 1000;
+    for (const year of [2026, 2027, 2028]) expect(when(at(year))).toContain(String(year));
+    const span = when(new Date(2026, 11, 31, 23).getTime() / 1000, new Date(2027, 0, 1, 1).getTime() / 1000);
+    expect(span).toContain('2026'); expect(span).toContain('2027');
+  });
   it('formats times and headcounts', () => {
     expect(when(0)).toBe('Time not yet determined');
     expect(when(1_893_456_000, 1_893_456_000 + 3 * 3600)).toContain('–');

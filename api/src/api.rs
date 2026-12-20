@@ -40,6 +40,7 @@ pub(crate) struct Inner {
 }
 
 pub struct App {
+    pub(crate) worker_seen: Mutex<u64>,
     pub(crate) inner: Mutex<Inner>,
     /// "Sign in with Mastodon" (absent until [`App::attach_oauth`]).
     pub(crate) oauth: Option<Arc<miniframework::oauth::OAuth>>,
@@ -74,14 +75,21 @@ impl App {
         guard: GuardLimits,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let opened = RecordStore::open(kv, limits)?;
+        let mut inner = Inner {
+            state: opened.state,
+            records: opened.store,
+            guard: Guard::new(guard),
+            quarantined: opened.quarantined,
+            last_flush: 0,
+        };
+        // Persist the default household before serving requests. A later reboot
+        // must see the same ID, and unchanged boots must not rewrite flash.
+        if !inner.state.households.dirty().is_empty() {
+            Self::commit(&mut inner).map_err(|e| std::io::Error::other(e.message))?;
+        }
         Ok(Self {
-            inner: Mutex::new(Inner {
-                state: opened.state,
-                records: opened.store,
-                guard: Guard::new(guard),
-                quarantined: opened.quarantined,
-                last_flush: 0,
-            }),
+            worker_seen: Mutex::new(uptime_ms()),
+            inner: Mutex::new(inner),
             dev_origins: Vec::new(),
             oauth: None,
             resets: Mutex::new(Vec::new()),
@@ -378,6 +386,7 @@ impl App {
             Ok((after, limit))
         };
         match (req.method, path) {
+            ("GET", "/api/v1/shoji") => self.shoji(req, reply, now)?,
             ("GET", "/api/v1/status") => reply.wire(req, &self.status(req)),
 
             ("POST", "/api/v1/setup") => {
@@ -1007,6 +1016,18 @@ impl App {
                 reply.wire(req, &Done { ok: true });
             }
 
+            ("GET", ["events", id, "reminders"]) => {
+                let c = self.caller(req)?;
+                let id = parse_id(id, "No such event")?;
+                let result = self.lock().state.reminder_preview(c.id, id, now)?;
+                reply.wire(req, &result);
+            }
+            ("POST", ["events", id, "reminders"]) => {
+                let c = self.caller(req)?;
+                let id = parse_id(id, "No such event")?;
+                let result = self.mutate(|inner| inner.state.remind_now(c.id, id, now))?;
+                reply.wire(req, &result);
+            }
             ("POST", ["events", id, "cancel"]) => {
                 let c = self.caller(req)?;
                 let id = parse_id(id, "No such event")?;
@@ -1116,13 +1137,28 @@ impl App {
 
 impl Service for App {
     fn handle(&self, req: &Request<'_>, reply: &mut Reply<'_>) {
+        let started = std::time::Instant::now();
         if let Err(e) = self.route(req, reply) {
+            // Never log raw paths/query strings or provider error messages.
+            log::warn!(
+                "API request failed: method={} status={} elapsed_ms={}",
+                req.method,
+                e.status,
+                started.elapsed().as_millis()
+            );
             reply.fail(req, &e);
         }
+        log::debug!(
+            "API request complete: method={} elapsed_ms={}",
+            req.method,
+            started.elapsed().as_millis()
+        );
     }
 
     fn schemas(&self) -> Vec<&'static Schema> {
         let schemas = vec![
+            crate::shoji::Screen::SCHEMA,
+            crate::shoji::Control::SCHEMA,
             Status::SCHEMA,
             NewAccount::SCHEMA,
             PinSignIn::SCHEMA,
@@ -1149,6 +1185,7 @@ impl Service for App {
             Transfer::SCHEMA,
             EventInput::SCHEMA,
             EventView::SCHEMA,
+            crate::reminders::ReminderResult::SCHEMA,
             EventList::SCHEMA,
             RsvpInput::SCHEMA,
             RsvpList::SCHEMA,
@@ -1230,7 +1267,7 @@ impl Service for App {
                 ),
             )
         };
-        vec![
+        let mut checks = vec![
             records.runbook("storage"),
             Check::usage(
                 "store.people",
@@ -1248,7 +1285,28 @@ impl Service for App {
                 80.0,
                 95.0,
             ),
-        ]
+        ];
+        checks.extend(s.delivery_checks(wall().unwrap_or(0)));
+        let age =
+            uptime_ms().saturating_sub(*self.worker_seen.lock().unwrap_or_else(|e| e.into_inner()));
+        checks.push(
+            Check::new(
+                "worker.progress",
+                if age >= 180_000 {
+                    CheckStatus::Fail
+                } else {
+                    CheckStatus::Ok
+                },
+                if age >= 180_000 {
+                    "Background worker has not made progress for three minutes"
+                } else {
+                    "Background worker is running"
+                },
+            )
+            .measured(age as f64 / 1000.0, 180.0, "s")
+            .runbook("party-worker"),
+        );
+        checks
     }
 }
 

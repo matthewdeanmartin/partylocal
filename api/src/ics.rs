@@ -43,6 +43,23 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// Quoted parameter values use RFC 6868, not the TEXT backslash escaping.
+pub fn parameter(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '^' => out.push_str("^^"),
+            '"' => out.push_str("^'"),
+            '\n' => out.push_str("^n"),
+            '\r' => {}
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// Appends a content line (for other modules' calendars).
 pub fn push_line(out: &mut String, content: &str) {
     line(out, content);

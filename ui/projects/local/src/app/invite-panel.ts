@@ -1,5 +1,6 @@
 import { Component, inject, input, OnInit, signal } from '@angular/core';
-import { day, InviteView } from 'party-core';
+import { day, InviteView, PersonView } from 'party-core';
+import { loadPeople } from 'party-ng';
 import { Api, problem } from './api';
 import { value } from './pages/auth';
 
@@ -13,6 +14,17 @@ import { value } from './pages/auth';
   template: `
     <section class="card">
       <h2>Invite people</h2>
+      <h3>Someone already on this board</h3>
+      <form (submit)="searchPeople($event)">
+        <label>Name <input type="search" [value]="query()" (input)="query.set(v($event))" /></label>
+        <button type="submit" [disabled]="busy()">Find people</button>
+      </form>
+      <p class="aside">Find people who share a group or household with you, or chose to be findable.</p>
+      @for (p of people(); track p.id) {
+        <p>{{ p.display_name }} <button type="button" [disabled]="busy() || added().includes(p.id)" (click)="invitePerson(p.id)">{{ added().includes(p.id) ? 'Invited' : 'Invite' }}</button></p>
+      }
+      @if (searched() && !people().length) { <p>No matching people found.</p> }
+      <h3>By email or link</h3>
       <form (submit)="send($event)">
         <div class="row">
           <label>Email <small>optional</small> <input type="email" [value]="email()" (input)="email.set(v($event))" /></label>
@@ -70,6 +82,10 @@ export class InvitePanel implements OnInit {
   readonly invites = signal<InviteView[]>([]);
   readonly error = signal('');
   readonly busy = signal(false);
+  readonly query = signal('');
+  readonly people = signal<PersonView[]>([]);
+  readonly searched = signal(false);
+  readonly added = signal<number[]>([]);
   readonly day = day;
   readonly v = value;
 
@@ -87,6 +103,7 @@ export class InvitePanel implements OnInit {
   }
 
   private async run(f: () => Promise<void>): Promise<void> {
+    if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
     try {
@@ -106,6 +123,24 @@ export class InvitePanel implements OnInit {
       this.made.set(await this.api.send<InviteView>('POST', '/api/v1/invitations', body, 'InviteView'));
       this.email.set('');
       this.handle.set('');
+    });
+  }
+
+  async searchPeople(event: Event): Promise<void> {
+    event.preventDefault();
+    await this.run(async () => {
+      this.people.set(await loadPeople(this.api, this.query()));
+      this.searched.set(true);
+    });
+  }
+
+  invitePerson(person: number): Promise<void> {
+    if (this.added().includes(person)) return Promise.resolve();
+    return this.run(async () => {
+      await this.api.send('POST', '/api/v1/invitations', {
+        target_kind: this.kind(), target: this.target(), person, email: '', handle: '', days: 30, uses: 1,
+      }, 'InviteView');
+      this.added.update(ids => [...ids, person]);
     });
   }
 

@@ -11,6 +11,43 @@ use crate::tz::days_from_civil;
 const NOW: u64 = 1_792_584_000;
 const DAY: u64 = 86_400;
 
+#[test]
+fn manual_reminders_check_permissions_declines_and_persisted_cooldown() {
+    let mut w = world();
+    let invitees = vec![w.a, w.b];
+    let id = event(
+        &mut w,
+        EventInput {
+            invitees: Some(invitees),
+            ..Default::default()
+        },
+    );
+    w.s.answer(w.b, id, w.b, &rsvp("no"), NOW).unwrap();
+    assert!(
+        w.s.remind_now(w.a, id, NOW).is_err(),
+        "members cannot broadcast"
+    );
+    let preview = w.s.reminder_preview(w.org, id, NOW).unwrap();
+    assert_eq!(
+        preview.recipients, 2,
+        "host plus unanswered invitee; declined excluded"
+    );
+    let result = w.s.remind_now(w.org, id, NOW).unwrap();
+    assert_eq!(result.recipients, 2);
+    assert_eq!(result.skipped, 2, "no external channels configured");
+    assert!(
+        !w.s.event(id).unwrap().reminded,
+        "automatic reminder remains independent"
+    );
+    assert_eq!(w.s.remind_now(w.org, id, NOW + 1).unwrap_err().status, 429);
+    assert!(
+        w.s.remind_now(w.co, id, NOW + 300).is_ok(),
+        "group managers may remind"
+    );
+    w.s.cancel_event(w.org, id, NOW + 301).unwrap();
+    assert!(w.s.remind_now(w.org, id, NOW + 600).is_err());
+}
+
 struct W {
     s: State,
     org: u32,
@@ -944,4 +981,22 @@ fn series_limits_preserve_created_events_and_require_a_host() {
     for e in before {
         assert!(view.upcoming.iter().any(|next| next.id == e.id));
     }
+}
+
+#[test]
+fn notices_include_event_dates_and_cancellation_without_extra_reads() {
+    let mut w = world();
+    let id = event(&mut w, EventInput::default());
+    w.s.notify(w.a, "changed", id, w.org, NOW);
+    let notices = w.s.notices(w.a);
+    let notice = notices.iter().find(|n| n.event == id).unwrap();
+    assert_eq!(notice.event_start, w.s.event(id).unwrap().start);
+    assert_eq!(notice.event_end, w.s.event(id).unwrap().effective_end());
+    w.s.cancel_event(w.org, id, NOW + 1).unwrap();
+    assert!(w
+        .s
+        .notices(w.a)
+        .iter()
+        .filter(|n| n.event == id)
+        .all(|n| n.event_status == "cancelled"));
 }

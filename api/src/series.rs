@@ -269,6 +269,7 @@ impl State {
             };
             let creator = e.created_by;
             self.events.push(e);
+            self.event_activity(event_id, "created from a recurring series", now);
             self.set_going(event_id, creator, now);
             for person in regulars {
                 if self.eligible(person, self.event(event_id).expect("just made")) {

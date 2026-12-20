@@ -29,6 +29,8 @@ struct Fake {
     brevo_status: Mutex<u16>,
     /// The data repo's branch exists (after the first push).
     branch: Mutex<bool>,
+    status_code: Mutex<u16>,
+    unique_status_ids: Mutex<bool>,
 }
 
 impl Fake {
@@ -36,6 +38,7 @@ impl Fake {
         let f = Self::default();
         *f.mentions.lock().unwrap() = "[]".into();
         *f.brevo_status.lock().unwrap() = 201;
+        *f.status_code.lock().unwrap() = 200;
         Arc::new(f)
     }
 
@@ -90,6 +93,12 @@ impl Fetch for Fake {
             let s = *self.brevo_status.lock().unwrap();
             return ok(s, r#"{"messageId":"m1"}"#);
         }
+        if u.ends_with("/api/v2/instance") {
+            return ok(
+                200,
+                r#"{"configuration":{"statuses":{"max_characters":140,"characters_reserved_per_url":23}}}"#,
+            );
+        }
         if u.ends_with("/accounts/verify_credentials") {
             return ok(200, r#"{"id":"100","acct":"party","username":"party"}"#);
         }
@@ -98,7 +107,15 @@ impl Fetch for Fake {
             return ok(200, &body);
         }
         if u.ends_with("/api/v1/statuses") {
-            return ok(200, r#"{"id":"999"}"#);
+            let id = if *self.unique_status_ids.lock().unwrap() {
+                999 + self.calls("/api/v1/statuses").len()
+            } else {
+                999
+            };
+            return ok(
+                *self.status_code.lock().unwrap(),
+                &format!(r#"{{"id":"{id}"}}"#),
+            );
         }
         if u.contains("api.github.com") {
             let mut branch = self.branch.lock().unwrap();
@@ -293,7 +310,7 @@ fn an_email_only_relative_gets_an_invitation_with_a_calendar_invite() {
     let ics = String::from_utf8(decode64(ics)).unwrap();
     assert!(
         ics.contains("METHOD:REQUEST")
-            && ics.contains("ATTENDEE;CN=Grandma")
+            && ics.contains("ATTENDEE;CN=\"Grandma\"")
             && ics.contains("UID:e"),
         "{ics}"
     );
@@ -478,7 +495,12 @@ fn the_bot_runs_dm_commands_once_and_answers_privately() {
         "{}",
         son.body
     );
-    assert!(son.body.contains("party ack 12"), "{}", son.body);
+    assert!(
+        posts
+            .iter()
+            .any(|p| p.body.contains("@son@home.example") && p.body.contains("party ack 12")),
+        "ack survives threading"
+    );
     assert!(son.headers.iter().any(|(k, _)| k == "Idempotency-Key"));
     assert!(to("@stranger@else.example").body.contains("don't know you"));
     assert!(to("@loud@else.example").body.contains("privately"));
@@ -552,7 +574,12 @@ fn dm_notifications_follow_the_persons_settings() {
         .unwrap();
     });
     drain(&w.app, &w.fake);
-    let posts = w.fake.calls("/api/v1/statuses");
+    let posts: Vec<_> = w
+        .fake
+        .calls("/api/v1/statuses")
+        .into_iter()
+        .filter(|c| c.body.contains("\"visibility\":\"direct\""))
+        .collect();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert!(
         posts[0]
@@ -575,7 +602,15 @@ fn dm_notifications_follow_the_persons_settings() {
         .unwrap();
     });
     drain(&w.app, &w.fake);
-    assert_eq!(w.fake.calls("/api/v1/statuses").len(), 1, "stop means stop");
+    assert_eq!(
+        w.fake
+            .calls("/api/v1/statuses")
+            .iter()
+            .filter(|c| c.body.contains("\"visibility\":\"direct\""))
+            .count(),
+        1,
+        "stop means stop for personal messages"
+    );
 }
 
 #[test]
@@ -688,4 +723,287 @@ fn publication_pushes_public_data_only_and_only_when_it_changed() {
         .any(|c| c.method == "PATCH" && c.body.contains("\"force\":true")));
     assert_eq!(w.app.lock().state.publish().unwrap().generation, 2);
     let _ = w.son;
+}
+
+#[test]
+fn activity_delivery_retries_with_same_key_and_saves_remote_id() {
+    let w = world();
+    edit(&w.app, |s| {
+        s.channel_mut(BOT).bot = Some(StoredBot {
+            instance: "https://mastomini.local".into(),
+            trust: "household".into(),
+            state: "ready".into(),
+            ..Default::default()
+        });
+    });
+    let e = event(&w, "Public picnic");
+    *w.fake.status_code.lock().unwrap() = 503;
+    drain(&w.app, &w.fake);
+    assert_eq!(w.fake.calls("/api/v1/statuses").len(), 1);
+    edit(&w.app, |s| {
+        let job = s.jobs.iter().find(|j| j.event == e).unwrap().id;
+        s.jobs.get_mut(job).unwrap().next_at = now();
+    });
+    *w.fake.status_code.lock().unwrap() = 200;
+    drain(&w.app, &w.fake);
+    let posts = w.fake.calls("/api/v1/statuses");
+    assert_eq!(posts.len(), 2);
+    assert!(posts[1].body.contains("\"visibility\":\"public\""));
+    let key = |c: &Call| {
+        c.headers
+            .iter()
+            .find(|(k, _)| k == "Idempotency-Key")
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert_eq!(key(&posts[0]), key(&posts[1]));
+    assert!(w
+        .app
+        .lock()
+        .state
+        .jobs
+        .iter()
+        .any(|j| j.event == e && j.remote_id == "999" && j.state == "sent"));
+}
+
+#[test]
+fn queued_activity_rechecks_visibility_and_private_recipients() {
+    let w = world();
+    edit(&w.app, |s| {
+        s.channel_mut(BOT).bot = Some(StoredBot {
+            instance: "https://mastomini.local".into(),
+            state: "ready".into(),
+            ..Default::default()
+        });
+        s.person_mut(w.son)
+            .unwrap()
+            .identities
+            .push(StoredIdentity {
+                handle: "@son@mastomini.local".into(),
+                ..Default::default()
+            });
+    });
+    let e = event(&w, "Private title @outsider@elsewhere");
+    edit(&w.app, |s| {
+        s.update_event(
+            w.dad,
+            e,
+            &EventInput {
+                visibility: Some("invite-only".into()),
+                invitees: Some(vec![w.son]),
+                ..Default::default()
+            },
+            now(),
+        )
+        .unwrap();
+    });
+    drain(&w.app, &w.fake);
+    let posts = w.fake.calls("/api/v1/statuses");
+    assert!(!posts.is_empty());
+    assert!(posts
+        .iter()
+        .all(|p| p.body.contains("\"visibility\":\"direct\"")));
+    assert!(
+        posts
+            .iter()
+            .all(|p| !p.body.contains("@outsider@elsewhere")),
+        "titles cannot inject recipients"
+    );
+    edit(&w.app, |s| {
+        s.event_activity(e, "updated", now());
+        s.person_mut(w.son).unwrap().dm_off = true;
+    });
+    drain(&w.app, &w.fake);
+    assert_eq!(w.fake.calls("/api/v1/statuses").len(), posts.len());
+}
+
+#[test]
+fn mail_budget_does_not_starve_mastodon_and_health_reports_failures() {
+    let w = world();
+    edit(&w.app, |s| {
+        s.channel_mut(MAIL).mail = Some(StoredMail {
+            state: "ready".into(),
+            day: (now() / 86400) as u32,
+            sent: 99999,
+            ..Default::default()
+        });
+        s.channel_mut(BOT).bot = Some(StoredBot {
+            instance: "https://mastomini.local".into(),
+            state: "ready".into(),
+            ..Default::default()
+        });
+        s.enqueue(
+            StoredJob {
+                kind: "mail".into(),
+                text: "email".into(),
+                priority: 1,
+                ..Default::default()
+            },
+            now(),
+        );
+        s.enqueue(
+            StoredJob {
+                kind: "dm".into(),
+                text: "@son@mastomini.local test".into(),
+                priority: 2,
+                ..Default::default()
+            },
+            now(),
+        );
+        assert_eq!(s.next_job(now()).unwrap().kind, "dm");
+        s.channel_mut(BOT).bot.as_mut().unwrap().state = "failed".into();
+        assert!(s
+            .delivery_checks(now())
+            .iter()
+            .any(|c| c.id == "delivery.mastodon" && c.status == "fail"));
+        assert!(s
+            .delivery()
+            .iter()
+            .any(|j| j.kind == "dm" && j.error.contains("Blocked")));
+    });
+}
+
+#[test]
+fn delivery_health_detects_stalls_poll_failures_and_recovery_without_secrets() {
+    let w = world();
+    edit(&w.app, |s| {
+        s.channel_mut(BOT).bot = Some(StoredBot {
+            state: "ready".into(),
+            commands: true,
+            last_poll: now(),
+            error: "SECRET provider payload".into(),
+            ..Default::default()
+        });
+        s.enqueue(
+            StoredJob {
+                kind: "dm".into(),
+                ..Default::default()
+            },
+            now() - 1801,
+        );
+        let checks = s.delivery_checks(now());
+        assert!(checks
+            .iter()
+            .any(|c| c.id == "delivery.mastodon" && c.status == "fail"));
+        assert!(checks
+            .iter()
+            .any(|c| c.id == "bot.poll" && c.status == "fail"));
+        assert!(checks.iter().all(|c| !c.summary.contains("SECRET")));
+        let id = s.jobs.iter().find(|j| j.kind == "dm").unwrap().id;
+        s.job_done(id, Ok(()), now());
+        s.channel_mut(BOT).bot.as_mut().unwrap().error.clear();
+        assert!(s
+            .delivery_checks(now())
+            .iter()
+            .filter(|c| c.id == "delivery.mastodon" || c.id == "bot.poll")
+            .all(|c| c.status == "ok"));
+    });
+}
+
+#[test]
+fn publication_health_detects_overdue_checks_and_clears_after_progress() {
+    let w = world();
+    edit(&w.app, |s| {
+        s.channel_mut(PUBLISH).publish = Some(StoredPublish {
+            every_minutes: 10,
+            last_attempt: now() - 2000,
+            ..Default::default()
+        });
+        assert!(s
+            .delivery_checks(now())
+            .iter()
+            .any(|c| c.id == "publication.last" && c.status == "fail"));
+        s.channel_mut(PUBLISH)
+            .publish
+            .as_mut()
+            .unwrap()
+            .last_attempt = now();
+        assert!(s
+            .delivery_checks(now())
+            .iter()
+            .any(|c| c.id == "publication.last" && c.status == "ok"));
+    });
+}
+
+#[test]
+fn a_partial_thread_survives_reboot_and_manual_retry_without_reposting_root() {
+    let kv = Arc::new(MemKv::default());
+    let app = App::open(kv.clone(), Limits::board()).unwrap();
+    let fake = Fake::new();
+    *fake.unique_status_ids.lock().unwrap() = true;
+    let text = format!("{}TAIL", "A full message with no lost words. ".repeat(20));
+    edit(&app, |s| {
+        s.channel_mut(BOT).bot = Some(StoredBot {
+            instance: "https://mastomini.local".into(),
+            account_id: "100".into(),
+            state: "ready".into(),
+            ..Default::default()
+        });
+        s.enqueue(
+            StoredJob {
+                kind: "public".into(),
+                text: text.clone(),
+                ..Default::default()
+            },
+            now(),
+        );
+    });
+    let f = Fetchers {
+        household: &*fake,
+        public: &*fake,
+    };
+    assert!(app.work(&f));
+    assert_eq!(app.lock().state.jobs[0].thread_next, 1);
+    *fake.status_code.lock().unwrap() = 503;
+    assert!(app.work(&f));
+    assert_eq!(app.lock().state.jobs[0].thread_next, 1);
+    drop(app);
+    let app = App::open(kv, Limits::board()).unwrap();
+    edit(&app, |s| {
+        let id = s.jobs[0].id;
+        s.jobs.get_mut(id).unwrap().state = "failed".into();
+        assert!(s.retry_job(id, now()));
+    });
+    *fake.status_code.lock().unwrap() = 200;
+    drain(&app, &fake);
+    let posts = fake.calls("/api/v1/statuses");
+    let body = |p: &Call| {
+        miniframework::wire::decode::<StatusPost>(
+            miniframework::wire::Format::Json,
+            p.body.as_bytes(),
+        )
+        .unwrap()
+    };
+    assert_eq!(body(&posts[0]).in_reply_to_id, None);
+    assert_eq!(body(&posts[1]).in_reply_to_id.as_deref(), Some("1000"));
+    assert_eq!(body(&posts[2]).in_reply_to_id.as_deref(), Some("1000"));
+    let key = |p: &Call| {
+        p.headers
+            .iter()
+            .find(|(k, _)| k == "Idempotency-Key")
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert_eq!(key(&posts[1]), key(&posts[2]));
+    assert_ne!(key(&posts[0]), key(&posts[2]));
+    let sent: Vec<_> = posts
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != 1)
+        .map(|(_, p)| body(p))
+        .collect();
+    assert!(sent
+        .iter()
+        .all(|p| p.status.chars().count() <= 140 && p.visibility == "public"));
+    assert_eq!(
+        sent.iter()
+            .map(|p| p.status.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        text.trim()
+    );
+    assert_eq!(app.lock().state.jobs[0].state, "sent");
+    assert!(app.lock().state.jobs[0].thread_parts.is_empty());
 }

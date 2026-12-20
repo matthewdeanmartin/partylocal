@@ -121,10 +121,11 @@ fn when(state: &State, secs: u64) -> String {
     ];
     let l = state.zone.local(secs);
     format!(
-        "{} {} {} at {:02}:{:02}",
+        "{} {} {} {} at {:02}:{:02}",
         DAYS[l.weekday as usize],
         MONTHS[(l.month - 1) as usize],
         l.day,
+        l.year,
         l.hour,
         l.minute
     )
@@ -234,11 +235,11 @@ pub fn invitation(
     let host = e.hosts.first().map(|h| state.name(*h)).unwrap_or_default();
     line(&format!(
         "ORGANIZER;CN={}:mailto:{organizer}",
-        crate::ics::escape(&host)
+        crate::ics::parameter(&host)
     ));
     line(&format!(
         "ATTENDEE;CN={};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=FALSE:mailto:{to}",
-        crate::ics::escape(to_name)
+        crate::ics::parameter(to_name)
     ));
     line(&format!("SEQUENCE:{}", e.edits));
     line(if cancel {
@@ -272,6 +273,51 @@ pub fn reset_email(code: &str) -> (String, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invitation_folding_preserves_addresses_and_quotes_name_parameters() {
+        let mut state = State::new(crate::state::Limits {
+            pin_rounds: 2,
+            ..crate::state::Limits::board()
+        });
+        let host = state.setup("Tasi: Craft; Club", "", "1234", 0).unwrap();
+        let event = StoredEvent {
+            id: 5,
+            hosts: vec![host],
+            start: 1_793_394_000,
+            end: 1_793_476_800,
+            updated: 1_793_139_018,
+            title: "crafting together".into(),
+            edits: 2,
+            ..Default::default()
+        };
+        let name = "Matt, \"M\"; family: ^ café";
+        let email = "matthewdeanmartin@gmail.com";
+        let calendar = invitation(&state, &event, email, name, email);
+        assert!(calendar.ends_with("END:VCALENDAR\r\n"));
+        for line in calendar.split("\r\n") {
+            assert!(line.len() <= 75);
+            assert!(!line.contains(['\r', '\n']));
+        }
+        let unfolded = calendar.replace("\r\n ", "");
+        assert!(unfolded.contains("ORGANIZER;CN=\"Tasi: Craft; Club\":mailto:"));
+        assert!(unfolded.contains(&format!(
+            "ATTENDEE;CN=\"Matt, ^'M^'; family: ^^ café\";ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=FALSE:mailto:{email}\r\n"
+        )));
+        assert!(unfolded.contains("METHOD:REQUEST\r\n"));
+        assert!(unfolded.contains("UID:e5@party.local\r\n"));
+        assert!(unfolded.contains("SEQUENCE:2\r\n"));
+        let cancelled = StoredEvent {
+            status: CANCELLED.into(),
+            edits: 3,
+            ..event
+        };
+        let cancellation = invitation(&state, &cancelled, email, name, email);
+        assert!(cancellation.contains("METHOD:CANCEL\r\n"));
+        assert!(cancellation.contains("STATUS:CANCELLED\r\n"));
+        assert!(cancellation.contains("UID:e5@party.local\r\n"));
+        assert!(cancellation.contains("SEQUENCE:3\r\n"));
+    }
 
     #[test]
     fn base64_matches_the_rfc() {

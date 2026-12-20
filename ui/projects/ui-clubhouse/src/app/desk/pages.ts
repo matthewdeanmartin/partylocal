@@ -1,4 +1,5 @@
-import { Component, computed, inject, input, OnInit, signal } from '@angular/core';
+import { noticeSections } from 'party-core';
+import { Component, DestroyRef, computed, inject, input, OnInit, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { count, EventSummary, EventView, GroupView, JOIN_LABEL, KIND_INFO, NOTICE_TEXT, NoticeView, PersonView, ROLE_LABEL, STATUS_LABEL, when } from 'party-core';
 import { Api, GroupPage, joinGroup, leaveGroup, loadGroup, loadNotices, loadOverview, loadPeople, markRead, Overview, problem, relative } from 'party-ng';
@@ -101,11 +102,13 @@ export class Home implements OnInit {
     @let L = theme.t();
     <h1 class="section-head">{{ L.plansTitle }}</h1>
     <p class="standfirst">{{ L.plansLede }}</p>
+    @if (loading()) { <p role="status">Loading plans…</p> }
+    @if (error()) { <p role="alert">{{ error() }} <button type="button" (click)="ngOnInit()">Try again</button></p> }
     <div class="columns diary">
       @for (e of plans(); track e.id) {
         <p class="entry"><span class="date">{{ e.polling ? L.dateByVote : day(e.start) }}</span>
           <a [routerLink]="['/e', e.id]"><b>{{ e.title }}</b></a>, {{ e.group_name }}. <em>{{ statusLabel(e.my_status) }}.</em></p>
-      } @empty { <p>{{ L.plansEmpty }}</p> }
+      } @empty { @if (!loading() && !error()) { <p>{{ L.plansEmpty }}</p> } }
     </div>
     @if (waiting().length) {
       <h2 class="rule">{{ L.outstanding }}</h2>
@@ -118,6 +121,8 @@ export class Home implements OnInit {
   `,
 })
 export class Plans implements OnInit {
+  readonly loading = signal(true);
+  readonly error = signal('');
   readonly theme = inject(Theme);
   private readonly api = inject(Api);
   readonly plans = signal<EventSummary[]>([]);
@@ -126,14 +131,22 @@ export class Plans implements OnInit {
   readonly statusLabel = statusLabel;
 
   async ngOnInit(): Promise<void> {
-    const o = await loadOverview(this.api).catch(() => null);
-    this.plans.set(o?.plans ?? []);
-    this.waiting.set(o?.waiting ?? []);
+    this.loading.set(true);
+    this.error.set('');
+    try {
+      const o = await loadOverview(this.api);
+      this.plans.set(o.plans);
+      this.waiting.set(o.waiting);
+    } catch (e) {
+      this.error.set(problem(e));
+    } finally {
+      this.loading.set(false);
+    }
   }
 
   day(t: number): string {
     const d = new Date(t * 1000);
-    return `${d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+    return `${d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
   }
 }
 
@@ -142,6 +155,8 @@ export class Plans implements OnInit {
   selector: 'ch-groups',
   imports: [RouterLink],
   template: `
+    @if (loading()) { <p role="status">Loading...</p> }
+    @if (error()) { <p role="alert">{{ error() }} <button type="button" (click)="ngOnInit()">Try again</button></p> }
     @let L = theme.t();
     <h1 class="section-head">{{ L.groupsTitle }}</h1>
     <p class="standfirst">{{ L.groupsLede }} <a routerLink="/groups/new">{{ L.startGroup }}</a></p>
@@ -160,6 +175,8 @@ export class Plans implements OnInit {
   `,
 })
 export class Groups implements OnInit {
+  readonly loading = signal(true);
+  readonly error = signal('');
   readonly theme = inject(Theme);
   private readonly api = inject(Api);
   readonly mine = signal<GroupView[]>([]);
@@ -167,9 +184,12 @@ export class Groups implements OnInit {
   readonly count = count;
 
   async ngOnInit(): Promise<void> {
-    const o = await loadOverview(this.api).catch(() => null);
-    this.mine.set(o?.mine ?? []);
-    this.others.set(o?.others ?? []);
+    this.loading.set(true); this.error.set('');
+    try {
+      const o = await loadOverview(this.api);
+      this.mine.set(o.mine); this.others.set(o.others);
+    } catch (e) { this.error.set(problem(e)); }
+    finally { this.loading.set(false); }
   }
 
   role(r: string): string {
@@ -272,31 +292,49 @@ export class Group implements OnInit {
   selector: 'ch-notices',
   imports: [RouterLink],
   template: `
+    @if (loading()) { <p role="status">Loading...</p> }
+    @if (error()) { <p role="alert">{{ error() }} <button type="button" (click)="ngOnInit()">Try again</button></p> }
     @let L = theme.t();
     <h1 class="section-head">{{ L.noticesTitle }}</h1>
     <p class="standfirst">{{ L.noticesLede }} @if (unread()) { <button type="button" class="quiet" (click)="readAll()">{{ L.markRead }}</button> }</p>
-    <div class="classifieds">
-      @for (n of notices(); track n.id) {
+    @for (section of sections(); track section.title) {
+      <section>
+      <h2>{{ section.title }}</h2>
+      @if (section.title === 'Other') { <p>Undated events, unavailable events and group notices.</p> }
+      <div class="classifieds">
+      @for (n of section.notices; track n.id) {
         <a class="ad" [class.unread]="!n.read" [routerLink]="n.event ? ['/e', n.event] : ['/groups']">
           <b class="smallcaps">{{ L.noticeKind[n.kind] ?? n.kind }}.</b>
           {{ text(n) }}. <small>{{ rel(n.created) }}{{ n.count > 1 ? ' · ×' + n.count : '' }}</small></a>
-      } @empty { <p>{{ L.noNotices }}</p> }
-    </div>
+      }
+      </div></section>
+    } @empty { @if (!loading() && !error()) { <p>{{ L.noNotices }}</p> } }
   `,
 })
 export class Notices implements OnInit {
+  readonly loading = signal(true);
+  readonly error = signal('');
   readonly theme = inject(Theme);
   private readonly api = inject(Api);
   readonly notices = signal<NoticeView[]>([]);
+  readonly now = signal(Date.now() / 1000);
+  readonly sections = computed(() => noticeSections(this.notices(), this.now()));
+  constructor() {
+    const timer = setInterval(() => this.now.set(Date.now() / 1000), 30_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+  }
   readonly unread = computed(() => this.notices().some((n) => !n.read));
 
   async ngOnInit(): Promise<void> {
-    this.notices.set(await loadNotices(this.api).catch(() => []));
+    this.loading.set(true); this.error.set('');
+    try { this.notices.set(await loadNotices(this.api)); }
+    catch (e) { this.error.set(problem(e)); }
+    finally { this.loading.set(false); }
   }
 
   async readAll(): Promise<void> {
-    await markRead(this.api);
-    await this.ngOnInit();
+    try { await markRead(this.api); await this.ngOnInit(); }
+    catch (e) { this.error.set(problem(e)); }
   }
 
   text(n: NoticeView): string {
@@ -314,17 +352,21 @@ export class Notices implements OnInit {
   selector: 'ch-people',
   imports: [RouterLink],
   template: `
+    @if (loading()) { <p role="status">Loading...</p> }
+    @if (error()) { <p role="alert">{{ error() }} <button type="button" (click)="ngOnInit()">Try again</button></p> }
     @let L = theme.t();
     <h1 class="section-head">{{ L.peopleTitle }}</h1>
     <p class="standfirst">{{ L.peopleLede }} <input id="people-search" type="search" class="blank" [placeholder]="L.peopleSearch" (input)="search($any($event.target).value)" [attr.aria-label]="L.peopleSearch" /></p>
     <div class="columns directory">
       @for (p of people(); track p.id) {
         <p class="entry"><a class="smallcaps" [routerLink]="['/people', p.id]">{{ p.display_name }}</a>@if (p.household_name) { , {{ L.of }} {{ p.household_name }} }. {{ p.bio }}</p>
-      } @empty { <p>{{ L.nobody }}</p> }
+      } @empty { @if (!loading() && !error()) { <p>{{ L.nobody }}</p> } }
     </div>
   `,
 })
 export class People implements OnInit {
+  readonly loading = signal(true);
+  readonly error = signal('');
   readonly theme = inject(Theme);
   private readonly api = inject(Api);
   readonly people = signal<PersonView[]>([]);
@@ -334,7 +376,11 @@ export class People implements OnInit {
   }
 
   async search(q: string): Promise<void> {
-    const list = await loadPeople(this.api, q).catch(() => []);
-    this.people.set([...list].sort((a, b) => a.display_name.localeCompare(b.display_name)));
+    this.loading.set(true); this.error.set('');
+    try {
+      const list = await loadPeople(this.api, q);
+      this.people.set([...list].sort((a, b) => a.display_name.localeCompare(b.display_name)));
+    } catch (e) { this.error.set(problem(e)); }
+    finally { this.loading.set(false); }
   }
 }

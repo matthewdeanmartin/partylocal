@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.about = miniframework::about::AboutConfig {
         title: "party",
         description: "Clubs and parties (desktop development server)",
-        links: &[("admin", "/admin")],
+        links: party::shoji::LINKS,
         ..Default::default()
     };
     #[cfg(feature = "bundled-web")]

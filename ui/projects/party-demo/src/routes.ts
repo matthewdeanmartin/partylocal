@@ -52,6 +52,8 @@ function dispatch(b: Board, method: string, url: URL, body: Body): Reply {
   };
 
   switch (`${method} ${path}`) {
+    case 'GET /.well-known/ops/health':
+      return reply({ schema: 'miniframework.health/1', status: 'ok', checks: [{ id: 'demo', status: 'ok', summary: 'Demo only; external services are not monitored.' }] });
     case 'GET /api/v1/status':
       return reply({
         app: 'party', version: '0.1.0', build: 'demo', setup_needed: s.people.length === 0, signup_open: !s.signup_closed,
@@ -303,6 +305,8 @@ function dispatch(b: Board, method: string, url: URL, body: Body): Reply {
       return reply(ok);
     }
     if (method === 'DELETE') {
+      if (!s.households.some(h => h.id === hid)) throw new Fail(404, 'not_found', 'No such household');
+      if (s.households.length === 1) throw new Fail(409, 'last_household', 'Keep at least one household. You can rename it instead.');
       s.households = s.households.filter((x) => x.id !== hid);
       for (const p of s.people) if (p.household === hid) p.household = 0;
       return reply(ok);
@@ -399,6 +403,20 @@ function dispatch(b: Board, method: string, url: URL, body: Body): Reply {
     if (method === 'DELETE' && at('events', '*')) {
       b.deleteEvent(c, eid);
       return reply(ok);
+    }
+    if ((method === 'GET' || method === 'POST') && at('events', '*', 'reminders')) {
+      const { e, a } = b.visibleEvent(c, eid);
+      if (!a.edit) throw new Fail(403, 'not_allowed', 'Only hosts and group managers can send reminders');
+      if (e.status !== 'scheduled' || (e.start && (e.end || e.start + 7200) <= b.now)) throw new Fail(409, 'not_active', 'Reminders need an upcoming scheduled event');
+      const recipients = [...new Set([...e.invitees, ...b.rsvps(eid).map(r => r.person)])]
+        .filter(p => b.person(p)?.status !== 'disabled' && b.eventAccess(p, e).see && !b.rsvps(eid).some(r => r.person === p && r.status === 'no'));
+      let available_at = e.last_manual_reminder ? e.last_manual_reminder + 300 : 0;
+      if (method === 'POST') {
+        if (available_at > b.now) throw new Fail(429, 'reminder_cooldown', 'Reminders were just sent; wait five minutes');
+        for (const p of recipients) b.notify(p, 'reminder', eid, 0);
+        e.last_manual_reminder = b.now; available_at = b.now + 300;
+      }
+      return reply({ recipients: recipients.length, queued: 0, skipped: method === 'POST' ? recipients.length : 0, dropped: 0, available_at });
     }
     if (method === 'POST' && a2 === 'cancel') {
       b.cancelEvent(c, eid);

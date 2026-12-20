@@ -144,7 +144,7 @@ impl App {
         let location = match self.oauth_ref().and_then(|o| o.callback(req)) {
             Ok(ticket) => format!("/signin/finishing?t={ticket}"),
             Err(e) => format!(
-                "/signin?error={}",
+                "/signin/finishing?failure={}",
                 miniframework::fetch::percent_encode(&e.message)
             ),
         };
@@ -571,10 +571,25 @@ impl App {
                 })?;
                 reply.wire(req, &Done { ok: true });
             }
+            ("POST", ["admin", "bot", "check"]) => {
+                self.admin(req)?;
+                self.mutate(|inner| {
+                    let bot = inner
+                        .state
+                        .channel_mut(BOT)
+                        .bot
+                        .as_mut()
+                        .ok_or_else(|| ApiError::bad_request("Set up a bot first"))?;
+                    bot.state = "checking".into();
+                    bot.error.clear();
+                    Ok(())
+                })?;
+                reply.wire(req, &Done { ok: true });
+            }
             ("GET", ["admin", "delivery"]) => {
                 self.admin(req)?;
                 let inner = self.lock();
-                let dropped = inner.state.channels.get(MAIL).map_or(0, |c| c.dropped);
+                let dropped = inner.state.channels.iter().map(|c| c.dropped).sum();
                 reply.wire(
                     req,
                     &Delivery {

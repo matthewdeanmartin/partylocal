@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from manifest import require_transport
 
 ROOT = Path(__file__).resolve().parents[1]
 EMBUILD = ROOT / "api/.embuild"
@@ -35,11 +36,16 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--replace", action="store_true")
     mode.add_argument("--update", action="store_true")
+    parser.add_argument("--transport", choices=("http", "https", "http2"), required=True)
     args = parser.parse_args()
 
     manifest = json.loads((EMBUILD / "deployment-images.json").read_text())
     if manifest["chip"] != "esp32s3" or manifest["flash_bytes"] != 0x1000000:
         raise SystemExit("Refusing: manifest is not for a 16 MB ESP32-S3")
+    try:
+        require_transport(manifest, args.transport)
+    except ValueError as error:
+        raise SystemExit(f"Refusing: {error}") from error
     images = manifest["images"]
     if [i["address"] for i in images] != [0x0, 0x8000, 0x20000]:
         raise SystemExit("Refusing: unexpected image offsets")

@@ -593,6 +593,10 @@ message! {
         9 read: bool,
         /// How many times it happened while unread (coalesced).
         10 count: u32,
+        11 event_start: u64,
+        12 event_end: u64,
+        /// Empty when the event no longer exists.
+        13 event_status: String,
     }
 }
 
@@ -1015,6 +1019,7 @@ message! {
     pub struct StatusPost {
         1 status: String,
         2 visibility: String,
+        3 in_reply_to_id: Option<String>,
     }
 }
 
@@ -1274,6 +1279,8 @@ message! {
         38 next_item: u32,
         /// Edits of any kind (iCalendar SEQUENCE).
         39 edits: u32,
+        /// Persisted manual reminder cooldown; independent of automatic reminders.
+        40 last_manual_reminder: u64,
     }
 }
 
@@ -1427,6 +1434,18 @@ message! {
         15 sent_at: u64,
         /// Lower runs first: 0 command replies, 1 invitations, 2 notifications.
         16 priority: u32,
+        /// Optional access scope, rechecked immediately before delivery.
+        17 event: u32,
+        18 person: u32,
+        19 group: u32,
+        /// Remote Mastodon status id, when returned by the instance.
+        20 remote_id: String,
+        21 idempotency_key: String,
+        /// Frozen thread plan; retained across failures and restarts.
+        22 thread_parts: Vec<String>,
+        23 thread_next: u32,
+        /// Prevent continuing a partial thread under a different bot identity.
+        24 thread_target: String,
     }
 }
 

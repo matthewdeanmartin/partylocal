@@ -57,13 +57,14 @@ import { value } from './auth';
 
     <section class="card">
       <h2>Households</h2>
+      <p>The board always keeps at least one household. Rename it to suit your home.</p>
       <ul class="accounts">
         @for (h of households(); track h.id) {
           <li>
             <div><strong>{{ h.name }}</strong> <small>{{ h.members.length }} people</small></div>
             <div class="actions">
               <button type="button" class="secondary" (click)="rename(h)">Rename</button>
-              <button type="button" class="secondary" (click)="deleteHousehold(h)">Delete</button>
+              <button type="button" class="secondary" [disabled]="households().length === 1" (click)="deleteHousehold(h)">Delete</button>
             </div>
           </li>
         }

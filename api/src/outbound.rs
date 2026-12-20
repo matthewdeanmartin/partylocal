@@ -38,6 +38,93 @@ pub fn hint(secret: &str) -> String {
 }
 
 impl State {
+    pub fn delivery_checks(&self, now: u64) -> Vec<miniframework::ops::Check> {
+        use miniframework::ops::{Check, Status};
+        let mut checks = Vec::new();
+        for (name, kind, configured, ready) in [
+            ("mail", "mail", self.mail().is_some(), self.mail_ready()),
+            ("mastodon", "dm", self.bot().is_some(), self.bot_ready()),
+        ] {
+            let jobs: Vec<_> = self
+                .jobs
+                .iter()
+                .filter(|j| {
+                    if kind == "mail" {
+                        j.kind == "mail"
+                    } else {
+                        j.kind == "dm" || j.kind == "public"
+                    }
+                })
+                .collect();
+            let pending = jobs.iter().filter(|j| j.state == QUEUED).count();
+            let failed = jobs.iter().filter(|j| j.state == FAILED).count();
+            let oldest = jobs
+                .iter()
+                .filter(|j| j.state == QUEUED)
+                .map(|j| now.saturating_sub(j.created))
+                .max()
+                .unwrap_or(0);
+            let status = if failed > 0 || oldest >= 1800 || ((configured || pending > 0) && !ready)
+            {
+                Status::Fail
+            } else if oldest >= 600 {
+                Status::Warn
+            } else {
+                Status::Ok
+            };
+            checks.push(Check::new(&format!("delivery.{name}"), status,
+                format!("{name}: configured={configured}, ready={ready}, queued={pending}, failed={failed}"))
+                .measured(oldest as f64, 600.0, "s").runbook("party-delivery"));
+        }
+        let dropped: u32 = self.channels.iter().map(|c| c.dropped).sum();
+        checks.push(Check::new(
+            "delivery.dropped",
+            if dropped > 0 {
+                Status::Warn
+            } else {
+                Status::Ok
+            },
+            format!("{dropped} deliveries dropped since channel counters began"),
+        ));
+        if let Some(bot) = self.bot().filter(|b| b.commands) {
+            let stalled = now > 0
+                && now.saturating_sub(bot.last_poll) > u64::from(bot.poll_secs.max(30)) * 3 + 180;
+            let failed = !bot.error.is_empty() || (bot.state == "ready" && stalled);
+            checks.push(
+                Check::new(
+                    "bot.poll",
+                    if failed { Status::Fail } else { Status::Ok },
+                    if failed {
+                        "Bot command polling failed or is overdue; inspect Channels"
+                    } else {
+                        "Bot command polling is healthy"
+                    },
+                )
+                .runbook("party-delivery"),
+            );
+        }
+        if let Some(publish) = self.publish() {
+            let overdue = publish.last_attempt > 0
+                && now > 0
+                && now.saturating_sub(publish.last_attempt)
+                    > u64::from(publish.every_minutes.max(10)) * 180 + 180;
+            let failed = !publish.last_error.is_empty() || overdue;
+            checks.push(
+                Check::new(
+                    "publication.last",
+                    if failed { Status::Fail } else { Status::Ok },
+                    if failed {
+                        "Site publication failed or is overdue; inspect Channels"
+                    } else {
+                        "No publication failure recorded"
+                    },
+                )
+                .runbook("party-publication"),
+            );
+        }
+        checks
+    }
+
     fn channel(&self, id: u32) -> Option<&StoredChannel> {
         self.channels.get(id)
     }
@@ -99,7 +186,9 @@ impl State {
                     self.jobs.remove(i);
                 }
                 None if job.priority >= 2 => {
-                    self.channel_mut(MAIL).dropped += 1;
+                    let channel = if job.kind == "mail" { MAIL } else { BOT };
+                    self.channel_mut(channel).dropped += 1;
+                    log::warn!("delivery dropped: kind={} queue full", job.kind);
                     return false;
                 }
                 None => {}
@@ -109,7 +198,9 @@ impl State {
         self.next_job += 1;
         job.state = QUEUED.into();
         job.created = now;
+        job.idempotency_key = format!("party-{}-{}", job.id, now);
         job.next_at = now;
+        log::info!("delivery queued: id={} kind={}", job.id, job.kind);
         self.jobs.push(job);
         true
     }
@@ -120,8 +211,8 @@ impl State {
             .iter()
             .filter(|j| j.state == QUEUED && j.next_at <= now)
             .filter(|j| match j.kind.as_str() {
-                "mail" => self.mail_ready(),
-                "dm" => self.bot_ready(),
+                "mail" => self.mail_ready() && self.mail_budget_left(now),
+                "dm" | "public" => self.bot_ready(),
                 _ => false,
             })
             .min_by_key(|j| (j.priority, j.id))
@@ -149,6 +240,7 @@ impl State {
                 job.error.clear();
                 // The text has done its job; don't keep messages around.
                 job.text.clear();
+                job.thread_parts.clear();
                 job.ics.clear();
             }
             Err(e) => {
@@ -161,6 +253,14 @@ impl State {
                 }
             }
         }
+        log::info!(
+            "delivery result: id={} kind={} state={} attempts={} next_at={}",
+            job.id,
+            job.kind,
+            job.state,
+            job.attempts,
+            job.next_at
+        );
         if kind.as_deref() == Some("mail") {
             let today = (now / 86_400) as u32;
             if let Some(m) = self.channel_mut(MAIL).mail.as_mut() {
@@ -177,6 +277,12 @@ impl State {
     pub fn retry_job(&mut self, id: u32, now: u64) -> bool {
         match self.jobs.get_mut(id) {
             Some(j) if j.state == FAILED => {
+                if j.error.starts_with("Delivery suppressed:") {
+                    return false;
+                }
+                if j.idempotency_key.is_empty() {
+                    j.idempotency_key = format!("party-{}-{}", j.id, j.created);
+                }
                 j.state = QUEUED.into();
                 j.next_at = now;
                 j.attempts = 0;
@@ -199,7 +305,19 @@ impl State {
                 state: j.state.clone(),
                 attempts: j.attempts,
                 next_at: j.next_at,
-                error: j.error.clone(),
+                error: if j.state == QUEUED
+                    && ((j.kind == "mail" && !self.mail_ready())
+                        || (j.kind != "mail" && !self.bot_ready()))
+                {
+                    "Blocked: channel is disabled or not ready".into()
+                } else if j.state == QUEUED
+                    && j.kind == "mail"
+                    && !self.mail_budget_left(miniframework::wall_ms().unwrap_or(0) / 1000)
+                {
+                    "Waiting for the daily email budget".into()
+                } else {
+                    j.error.clone()
+                },
                 created: j.created,
             })
             .collect();
@@ -258,6 +376,11 @@ mod tests {
         s.job_done(id, Err("timeout".into()), 90_000);
         assert_eq!(s.jobs.get(id).unwrap().state, FAILED, "a day is enough");
         assert!(s.retry_job(id, 90_001));
+        assert_eq!(
+            s.jobs.get(id).unwrap().idempotency_key,
+            format!("party-{id}-1000"),
+            "manual retries keep the original delivery key"
+        );
         assert_eq!(s.jobs.get(id).unwrap().state, QUEUED);
         assert_eq!(hint("xkeysib-abcd1234"), "…1234");
     }
