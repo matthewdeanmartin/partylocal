@@ -104,7 +104,7 @@ jobs:
         run: |
           mkdir -p .pages-site
           cp -r partylocal/ui/dist/demo-local/. .pages-site/
-          cp partylocal/.github/pages/404.html .pages-site/
+          cp partylocal/.github/pages/404.html partylocal/.github/pages/sitemap.xml .pages-site/
           # Jekyll would otherwise ignore files beginning with an underscore.
           touch .pages-site/.nojekyll
 
