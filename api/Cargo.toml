@@ -40,10 +40,9 @@ http2 = ["https", "miniframework/http2"]
 gate = ["dep:aes-gcm"]
 
 [dependencies]
-miniframework = { path = "../../microcontroller/miniframework/crates/miniframework", default-features = false, features = ["gzip", "session", "oauth", "ops"] }
+miniframework = { path = "../../microcontroller/miniframework/crates/miniframework", default-features = false, features = ["gzip", "session", "oauth", "ops", "pin", "records"] }
 sha2 = { version = "0.10", default-features = false }
 hmac = "0.12"
-pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 crc32fast = "1.4"
 getrandom = "0.2"
 log = "0.4"
@@ -55,6 +54,7 @@ aes-gcm = { version = "0.10", optional = true }
 esp-idf-svc = { version = "=0.52.1", optional = true, features = ["experimental"] }
 
 [build-dependencies]
+miniframework-build = { path = "../../microcontroller/miniframework/crates/miniframework-build" }
 embuild = { version = "0.33", optional = true, features = ["espidf"] }
 
 [profile.release]

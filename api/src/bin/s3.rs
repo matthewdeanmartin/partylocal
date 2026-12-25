@@ -37,6 +37,8 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     esp::init();
+    // boardsafe refuses to install an image without this board's marker.
+    esp::board_marker("PARTY-BOARD:s3:party.local;");
     let ssid = option_env!("PARTY_WIFI_SSID").ok_or("PARTY_WIFI_SSID missing at build time")?;
     let password =
         option_env!("PARTY_WIFI_PASSWORD").ok_or("PARTY_WIFI_PASSWORD missing at build time")?;

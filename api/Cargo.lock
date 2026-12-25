@@ -1094,12 +1094,17 @@ dependencies = [
  "httparse",
  "log",
  "miniz_oxide",
+ "pbkdf2",
  "rustls",
  "rustls-pemfile",
  "ryu",
  "sha2",
  "webpki-roots",
 ]
+
+[[package]]
+name = "miniframework-build"
+version = "0.1.0"
 
 [[package]]
 name = "minimal-lexical"
@@ -1217,7 +1222,7 @@ dependencies = [
  "hmac",
  "log",
  "miniframework",
- "pbkdf2",
+ "miniframework-build",
  "sha2",
 ]
 

@@ -23,7 +23,7 @@ pub mod mail;
 pub mod messages;
 pub mod notify;
 pub mod outbound;
-pub mod pin;
+pub use miniframework::pin;
 pub mod publish;
 pub mod records;
 pub mod reminders;

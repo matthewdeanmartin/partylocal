@@ -28,8 +28,8 @@ help:
 	  'Board (ESP32-S3 N16R8; see DEPLOY.md for which one):' \
 	  'make certs       issue party.local from the household CA' \
 	  'make firmware    build only; TRANSPORT=http|https|http2 (default https), GATE=1 for the Sprint 0 gate' \
-	  'make flash PORT=COMn MAC=xx:..   FIRST INSTALL / REPAVE: erases the whole board' \
-	  'make update PORT=COMn MAC=xx:..  app only; refuses unless the board already has our partition table'
+	  'make flash PORT=COMn MAC=xx:..   FIRST INSTALL / REPAVE: erases the whole board'
+	@"$(MAKE)" --no-print-directory board-help
 
 test: test-rust test-web test-tools
 
@@ -115,6 +115,9 @@ flash:
 	@[ -n "$(PORT)" ] && [ -n "$(MAC)" ] || { echo 'Set PORT=COMn and MAC=<the board in DEPLOY.md>.' >&2; exit 2; }
 	"$(ESP_PYTHON)" tools/deploy-s3.py --port "$(PORT)" --expected-mac "$(MAC)" --transport "$(TRANSPORT)" --replace
 
-update:
-	@[ -n "$(PORT)" ] && [ -n "$(MAC)" ] || { echo 'Set PORT=COMn and MAC=<the board in DEPLOY.md>.' >&2; exit 2; }
-	"$(ESP_PYTHON)" tools/deploy-s3.py --port "$(PORT)" --expected-mac "$(MAC)" --transport "$(TRANSPORT)" --update
+# The same board commands as every other app: image-check, update, relayout, probe.
+MINIFRAMEWORK ?= ../microcontroller/miniframework
+BOARD_REGISTRY := api/boards.py
+BOARD ?= s3
+BOARD_LOCAL := api/.local
+include $(MINIFRAMEWORK)/tools/board.mk
