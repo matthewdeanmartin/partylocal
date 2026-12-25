@@ -1,5 +1,7 @@
 # party
 
+[Demo](https://matthewdeanmartin.github.io/partylocal/clubhouse/)
+
 Clubs and parties for a household and the people around it: groups,
 members, organizers, and (from Sprint 3) events and RSVPs. The canonical data
 lives on one ESP32-S3 at `party.local`. People outside the house will reach
