@@ -60,7 +60,9 @@ jobs:
         with:
           repository: matthewdeanmartin/microcontroller
           path: microcontroller
-          sparse-checkout: miniframework/web/projects
+          sparse-checkout: |
+            miniframework/web/projects
+            miniframework/tools
           persist-credentials: false
 
       - name: Set up Node
@@ -103,7 +105,7 @@ jobs:
       - name: Assemble the Pages site
         run: |
           mkdir -p .pages-site
-          cp -r partylocal/ui/dist/demo-local/. .pages-site/
+          cp -R partylocal/ui/dist/demo-local/. .pages-site/
           cp partylocal/.github/pages/404.html partylocal/.github/pages/sitemap.xml .pages-site/
           # Jekyll would otherwise ignore files beginning with an underscore.
           touch .pages-site/.nojekyll
