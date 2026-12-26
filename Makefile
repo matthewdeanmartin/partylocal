@@ -67,8 +67,10 @@ web:
 	cd $(UI) && npx ng build $(BOARD_UI)
 	node $(MINIFRAMEWORK)/tools/bundle-web.mjs $(UI)/dist/$(BOARD_UI)/browser $(API)/.embuild/web
 
+# MAILBOX=https://mailbox.you.workers.dev lets the page connect there and nowhere else.
 site:
 	cd $(UI) && npx ng build companion
+	@[ -z "$(MAILBOX)" ] || sed -i 's#https://\*\.workers\.dev#$(MAILBOX)#' $(UI)/dist/companion/browser/index.html
 
 demo:
 	cd $(UI) && npx ng build companion --configuration demo
@@ -97,6 +99,13 @@ demo-dev:
 
 demo-schema:
 	node tools/demo-schema.mjs http://127.0.0.1:8090
+
+# The mailbox Worker, this server and the companion site together, on this
+# PC with throwaway keys. Needs npm ci in ui/ and in the mailbox.
+.PHONY: relay-walk
+relay-walk: site
+	cd $(API) && $(CARGO) build
+	node tools/relay-walk.mjs
 
 run-bundle: web
 	cd $(API) && $(CARGO) run --features bundled-web

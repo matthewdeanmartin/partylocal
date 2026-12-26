@@ -231,15 +231,7 @@ impl App {
             identities: p.identities.iter().map(|i| i.handle.clone()).collect(),
             email_notify: !p.email_off,
             dm_notify: !p.identities.is_empty() && !p.dm_off,
-            personal_link: match state.publish().map(|x| x.site_url.as_str()) {
-                Some(site) if !site.is_empty() && !p.personal_key.is_empty() => format!(
-                    "{}/#/k/{}.{}",
-                    site.trim_end_matches('/'),
-                    p.id,
-                    p.personal_key
-                ),
-                _ => String::new(),
-            },
+            personal_link: state.link_of(p),
         })
     }
 
@@ -1225,6 +1217,8 @@ impl Service for App {
             InboxLog::SCHEMA,
             PublishSetup::SCHEMA,
             PublishView::SCHEMA,
+            RelaySetup::SCHEMA,
+            RelayView::SCHEMA,
         ];
         #[cfg(feature = "gate")]
         let schemas = [schemas, vec![crate::gate::GateReport::SCHEMA]].concat();

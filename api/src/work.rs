@@ -3,7 +3,9 @@
 //! steps go first (a person is waiting), then channel checks, a delivery,
 //! the bot's poll and publication.
 use crate::api::App;
-use crate::messages::{BrevoSenders, Mention, Mentions, RemoteAccount, StatusPost, StoredJob};
+use crate::messages::{
+    BrevoSenders, Mention, Mentions, RelayInbox, RemoteAccount, StatusPost, StoredJob,
+};
 use crate::outbound::{BOT, MAIL};
 use miniframework::fetch::{Fetch, Outgoing};
 use miniframework::wire::{self, Format};
@@ -82,6 +84,7 @@ impl App {
             || self.check_bot(f, now)
             || self.deliver_one(f, now)
             || self.poll_bot(f, now)
+            || self.poll_relay(f, now)
             || self.publish_once(f, now)
     }
 
@@ -386,6 +389,87 @@ impl App {
                     bb.error = e;
                 }
             }),
+        }
+        true
+    }
+
+    /// The mailbox: hand in answers, collect messages, run them.
+    fn poll_relay(&self, f: &Fetchers<'_>, now: u64) -> bool {
+        let (relay, sync) = {
+            let inner = self.lock();
+            let s = &inner.state;
+            let Some(r) = s.relay().filter(|_| now >= s.relay_poll.next) else {
+                return false;
+            };
+            (r.clone(), s.relay_sync())
+        };
+        let outcome = crate::relay::board_token(&relay.key, &relay.box_name)
+            .ok_or_else(|| "The box's key is damaged; paste it again".to_string())
+            .and_then(|token| {
+                let body = wire::to_vec(Format::Json, &sync).map_err(|e| e.to_string())?;
+                request(
+                    f.public,
+                    "POST",
+                    &format!("{}/v1/{}/sync", relay.url, relay.box_name),
+                    &[
+                        ("Authorization", &format!("Bearer {token}")),
+                        ("Content-Type", "application/json"),
+                        ("Accept", "application/json"),
+                    ],
+                    &body,
+                )
+                .map_err(|e| match e.as_str() {
+                    "HTTP 401" => "The mailbox doesn't accept this box and key".into(),
+                    _ => e,
+                })
+            })
+            .and_then(|bytes| {
+                wire::decode::<RelayInbox>(Format::Json, &bytes).map_err(|e| e.to_string())
+            });
+        // An admin may have changed the settings meanwhile.
+        let same = |s: &crate::state::State| {
+            s.relay()
+                .is_some_and(|r| r.url == relay.url && r.key == relay.key)
+        };
+        let (error, again) = match outcome {
+            Ok(inbox) => {
+                let quiet =
+                    inbox.messages.is_empty() && sync.results.is_empty() && sync.revoke.is_empty();
+                // Most polls find nothing, and must not write to flash.
+                let saved = quiet
+                    || self
+                        .mutate(|inner| {
+                            if same(&inner.state) {
+                                inner.state.relay_synced(&sync, &inbox.messages, now);
+                            }
+                            Ok(())
+                        })
+                        .is_ok();
+                if saved {
+                    (String::new(), inbox.more || !inbox.messages.is_empty())
+                } else {
+                    // Nothing was done, so the mailbox will send them again.
+                    ("The board couldn't save the answers".into(), false)
+                }
+            }
+            Err(e) => (e, false),
+        };
+        let mut inner = self.lock();
+        if same(&inner.state) {
+            let wait = match (again, error.is_empty()) {
+                (true, _) => 0,
+                (false, true) => u64::from(relay.poll_secs.max(15)),
+                (false, false) => u64::from(relay.poll_secs.max(60)),
+            };
+            inner.state.relay_poll = crate::relay::RelayPoll {
+                last: if error.is_empty() {
+                    now
+                } else {
+                    inner.state.relay_poll.last
+                },
+                next: now + wait,
+                error,
+            };
         }
         true
     }

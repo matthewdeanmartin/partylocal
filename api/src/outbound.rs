@@ -14,6 +14,7 @@ pub const MAIL: u32 = 1;
 pub const BOT: u32 = 2;
 pub const PUBLISH: u32 = 3;
 pub const PROVIDERS: u32 = 4;
+pub const RELAY: u32 = 5;
 
 pub const QUEUED: &str = "queued";
 pub const SENT: &str = "sent";
@@ -98,6 +99,22 @@ impl State {
                         "Bot command polling failed or is overdue; inspect Channels"
                     } else {
                         "Bot command polling is healthy"
+                    },
+                )
+                .runbook("party-delivery"),
+            );
+        }
+        if self.relay().is_some() {
+            let poll = &self.relay_poll;
+            let failed = !poll.error.is_empty();
+            checks.push(
+                Check::new(
+                    "relay.poll",
+                    if failed { Status::Warn } else { Status::Ok },
+                    if failed {
+                        "The mailbox can't be reached; answers from outside wait there"
+                    } else {
+                        "Mailbox polling is healthy"
                     },
                 )
                 .runbook("party-delivery"),

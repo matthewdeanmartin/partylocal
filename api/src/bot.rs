@@ -4,8 +4,9 @@
 //! module only decides.
 use crate::dsl::{parse, plain_lines, Cmd, Ref};
 use crate::events::SCHEDULED;
-use crate::messages::{InboxEntry, Mention, RsvpInput, StoredEvent, StoredJob};
+use crate::messages::{InboxEntry, Mention, RsvpInput, StoredEvent, StoredJob, StoredRsvp};
 use crate::state::{fold, State, ACTIVE};
+use miniframework::ApiError;
 
 /// Commands per DM.
 const MAX_LINES: usize = 5;
@@ -135,10 +136,6 @@ impl State {
     /// The person's personal link for the companion site, making their key
     /// if needed ("" until publication is set up).
     pub fn personal_link(&mut self, person: u32, rotate: bool) -> Result<String, String> {
-        let site = self
-            .publish()
-            .map(|p| p.site_url.clone())
-            .unwrap_or_default();
         let Ok(p) = self.person_mut(person) else {
             return Err("unknown person".into());
         };
@@ -147,26 +144,26 @@ impl State {
             getrandom::getrandom(&mut key).map_err(|e| e.to_string())?;
             p.personal_key = key.iter().map(|b| format!("{b:02x}")).collect();
         }
-        if site.is_empty() {
-            return Ok(String::new());
+        if rotate {
+            self.revoke_relay_links(person);
         }
-        Ok(format!(
-            "{}#/k/{}.{}",
-            site.trim_end_matches('/').to_string() + "/",
-            person,
-            p.personal_key
-        ))
+        Ok(self
+            .person(person)
+            .map_or_else(String::new, |p| self.link_of(p)))
     }
 
     /// Answers through the web app's rules, remembering the old answer for `undo`.
-    fn bot_answer(
+    pub(crate) fn change_answer(
         &mut self,
         person: u32,
         event: u32,
         change: impl FnOnce(&mut RsvpInput, &StoredEvent),
         now: u64,
-    ) -> Line {
-        let e = self.event(event).cloned().ok_or("that event is gone")?;
+    ) -> Result<StoredRsvp, ApiError> {
+        let e = self
+            .event(event)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found("that event is gone"))?;
         let current = self.rsvp(event, person).cloned();
         let mut input = RsvpInput {
             status: current
@@ -183,12 +180,23 @@ impl State {
             ..Default::default()
         };
         change(&mut input, &e);
-        match self.answer(person, event, person, &input, now) {
-            Ok(changed) => {
-                if changed {
-                    self.undo.insert(person, (event, current, now));
-                }
-                let r = self.rsvp(event, person).cloned().unwrap_or_default();
+        if self.answer(person, event, person, &input, now)? {
+            self.undo.insert(person, (event, current, now));
+        }
+        Ok(self.rsvp(event, person).cloned().unwrap_or_default())
+    }
+
+    /// [`State::change_answer`], answered in words.
+    fn bot_answer(
+        &mut self,
+        person: u32,
+        event: u32,
+        change: impl FnOnce(&mut RsvpInput, &StoredEvent),
+        now: u64,
+    ) -> Line {
+        match self.change_answer(person, event, change, now) {
+            Ok(r) => {
+                let e = self.event(event).ok_or("that event is gone")?;
                 let guests = if r.plus > 0 {
                     format!(" +{}", r.plus)
                 } else {
@@ -200,7 +208,7 @@ impl State {
                     "waitlist" => "on the waitlist for",
                     _ => "not going to",
                 };
-                Ok(format!("You're {status} {}{guests}.", self.short(&e)))
+                Ok(format!("You're {status} {}{guests}.", self.short(e)))
             }
             Err(err) => Err(err.message),
         }

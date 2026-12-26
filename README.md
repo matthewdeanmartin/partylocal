@@ -57,9 +57,9 @@ Seeded with a made-up neighbourhood; data stays in the browser. See [DEMO.md](DE
 
 ## Outside the house
 
-Email, the Mastodon bot and the companion site are optional and set up from
-the admin page: see [INSTALL.md](INSTALL.md). The board only makes outbound
-connections.
+Email, the Mastodon bot, the companion site and a mailbox for answers from
+anywhere are optional and set up from the admin page: see
+[INSTALL.md](INSTALL.md). The board only makes outbound connections.
 
 ## Board
 

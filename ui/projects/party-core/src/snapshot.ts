@@ -8,6 +8,9 @@ export interface Manifest {
   instance: string;
   bot: string;
   public: string[];
+  /** The mailbox to answer through, and its box ('' or missing: none). */
+  relay?: string;
+  relay_box?: string;
 }
 
 export interface PublicGroup {

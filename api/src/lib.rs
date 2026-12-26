@@ -26,6 +26,7 @@ pub mod outbound;
 pub use miniframework::pin;
 pub mod publish;
 pub mod records;
+pub mod relay;
 pub mod reminders;
 pub mod rsvps;
 pub mod series;

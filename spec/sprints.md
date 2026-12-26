@@ -266,15 +266,15 @@ repos, then a live publication.
 
 ## Sprint 12: the optional relay
 
-- `party-relay` template repo: Worker + Durable Object, `/cmd`, `/inbox`, `/ack`,
-  `/cal`, `/health`, limits, Deploy button.
-- Board: relay channel (polled), MAC verification, nonce ring, ack push, opt-in
-  calendar push.
-- Companion: relay form when the manifest lists a relay, works with only a personal link.
-- **Exit:** an email-only person answers from their link through the relay. A
-  forged MAC and a replayed command are rejected by the board. Removing the relay on the
-  board falls back cleanly to DMs. Done with `wrangler dev` locally. A live deploy
-  is the owner's step.
+**Built 2026-12-25, not deployed:** answering from the companion site through the shared `mailbox` Worker, as
+[08-relay.md](08-relay.md) describes. It uses that Worker instead of a separate `party-relay` template, and skips the calendar push.
+
+- Tests cover forged, repeated, reordered, late and forgotten messages, a hidden event, an emailed link and a replaced one.
+- `make relay-walk` passes against `wrangler dev`, including an answer sent while the server was off.
+- The firmware builds at 64.4% of its slot. It has not been flashed.
+- The Worker, `party-site` and `party-data` are live since 2026-12-25. A throwaway server on the PC took an answer
+  through them in about 6 seconds.
+- **Owner's steps:** set a spending limit, update the board, make the token for `party-data`, and paste the key.
 
 ## Sprint 13: hardening and v0.1 release
 

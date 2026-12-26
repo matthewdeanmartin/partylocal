@@ -2,12 +2,15 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { provideBrowserGlobalErrorListeners, provideZonelessChangeDetection } from '@angular/core';
 import { provideRouter, Routes, withComponentInputBinding, withHashLocation } from '@angular/router';
 import { App, EventPage, GroupPage, Landing } from './app/app';
+import { LinkPage } from './app/answer';
 
 // Hash routing: GitHub Pages has no fallback to index.html for unknown paths.
 const routes: Routes = [
   { path: '', component: Landing, title: 'party' },
   { path: 'group/:ref', component: GroupPage, title: 'Group · party' },
   { path: 'event/:id', component: EventPage, title: 'Event · party' },
+  { path: 'k/:link', component: LinkPage, title: 'party' },
+  { path: 'k/:link/:event', component: LinkPage, title: 'party' },
   { path: '**', redirectTo: '' },
 ];
 

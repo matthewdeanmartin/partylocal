@@ -4,6 +4,7 @@ import {
   count, DataSource, freshness, headline, KIND_INFO, PublicEvent, PublicGroup, Snapshot, SnapshotSource, upcoming, when,
 } from 'party-core';
 import { DemoSource } from './demo-data';
+import { AnswerPanel, Identity } from './answer';
 import { DATA_BASE, MODE } from './mode';
 
 /** The published data, loaded once per visit. */
@@ -127,7 +128,7 @@ export class GroupPage implements OnInit {
 
 @Component({
   selector: 'party-event-page',
-  imports: [RouterLink],
+  imports: [RouterLink, AnswerPanel],
   template: `
     @if (event(); as e) {
       <section class="card">
@@ -140,9 +141,16 @@ export class GroupPage implements OnInit {
           <dt>Coming</dt><dd>{{ headline(e.going, e.capacity) }}</dd>
         </dl>
         @if (e.about) { <p class="notes">{{ e.about }}</p> }
+        <party-answer [event]="e.id" [open]="e.status === 'scheduled'" />
         @if (data.snapshot()?.manifest?.bot; as bot) {
           <p class="aside">Members answer from Mastodon with a private message to {{ bot }}: <code>going E{{ e.id }}</code>, <code>maybe E{{ e.id }}</code> or <code>no E{{ e.id }}</code>.</p>
         }
+      </section>
+    } @else if (data.snapshot() && me.canAnswer() && +id()) {
+      <section class="card">
+        <h1>Event {{ id() }}</h1>
+        <p>This one isn't public, so its details aren't here. They're in your invitation.</p>
+        <party-answer [event]="+id()" [open]="true" />
       </section>
     } @else if (data.snapshot()) {
       <p class="card">That event isn't public (or is over). <a routerLink="/">See what's coming up</a></p>
@@ -151,6 +159,7 @@ export class GroupPage implements OnInit {
 })
 export class EventPage implements OnInit {
   readonly data = inject(Data);
+  readonly me = inject(Identity);
   readonly id = input<string>('');
   readonly event = computed(() => this.data.snapshot()?.events.find((e) => String(e.id) === this.id()));
   readonly group = computed(() => this.data.snapshot()?.groups.find((g) => g.id === this.event()?.group));
@@ -165,8 +174,8 @@ export class EventPage implements OnInit {
 
 /**
  * The companion site on GitHub Pages (spec/05-companion-site.md): what the
- * board last published. Sealed data (Sprint 9) and answering through
- * Mastodon (Sprint 10) come later.
+ * board last published, and a way to answer through the mailbox (answer.ts).
+ * Sealed data (Sprint 9) and answering through Mastodon (Sprint 10) come later.
  */
 @Component({
   selector: 'party-companion',
@@ -182,6 +191,9 @@ export class EventPage implements OnInit {
         <p class="aside" [class.error]="f.stale">{{ f.label }}@if (f.stale) { : this may be out of date }</p>
       }
       <router-outlet />
+      @if (me.link()) {
+        <p class="aside">This browser has your personal link. <button type="button" class="secondary" (click)="me.forget()">Forget it here</button></p>
+      }
       @if (!data.source.demo) {
         <p class="aside">At the house? Open <a href="http://party.local/">party.local</a> on the home Wi-Fi for everything.</p>
       }
@@ -190,6 +202,7 @@ export class EventPage implements OnInit {
 })
 export class App implements OnInit {
   readonly data = inject(Data);
+  readonly me = inject(Identity);
   readonly fresh = computed(() => {
     const m = this.data.snapshot()?.manifest;
     return m ? freshness(m.created, Math.floor(Date.now() / 1000)) : null;

@@ -6,5 +6,6 @@ export * from './format';
 export * from './events';
 export * from './snapshot';
 export * from './calendar';
+export * from './relay';
 
 export { noticeSections } from './notices';

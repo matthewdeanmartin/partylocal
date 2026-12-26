@@ -31,6 +31,9 @@ struct Fake {
     branch: Mutex<bool>,
     status_code: Mutex<u16>,
     unique_status_ids: Mutex<bool>,
+    /// What the mailbox hands out next; it repeats what isn't answered.
+    mailbox: Mutex<Vec<RelayMessage>>,
+    mailbox_status: Mutex<u16>,
 }
 
 impl Fake {
@@ -39,6 +42,7 @@ impl Fake {
         *f.mentions.lock().unwrap() = "[]".into();
         *f.brevo_status.lock().unwrap() = 201;
         *f.status_code.lock().unwrap() = 200;
+        *f.mailbox_status.lock().unwrap() = 200;
         Arc::new(f)
     }
 
@@ -83,6 +87,27 @@ impl Fetch for Fake {
             })
         };
         let u = r.url;
+        if u.ends_with("/v1/party/sync") {
+            let status = *self.mailbox_status.lock().unwrap();
+            let sync: RelaySync =
+                miniframework::wire::decode(miniframework::wire::Format::Json, r.body).unwrap();
+            let mut waiting = self.mailbox.lock().unwrap();
+            if status == 200 {
+                waiting.retain(|m| {
+                    !sync
+                        .results
+                        .iter()
+                        .any(|x| x.person == m.person && x.id == m.id)
+                });
+            }
+            let inbox = RelayInbox {
+                messages: waiting.iter().take(sync.limit as usize).cloned().collect(),
+                more: waiting.len() > sync.limit as usize,
+            };
+            let body =
+                miniframework::wire::to_vec(miniframework::wire::Format::Json, &inbox).unwrap();
+            return ok(status, std::str::from_utf8(&body).unwrap());
+        }
         if u.ends_with("/v3/senders") {
             return ok(
                 200,
@@ -1006,4 +1031,426 @@ fn a_partial_thread_survives_reboot_and_manual_retry_without_reposting_root() {
     );
     assert_eq!(app.lock().state.jobs[0].state, "sent");
     assert!(app.lock().state.jobs[0].thread_parts.is_empty());
+}
+
+// ---- the mailbox (relay.rs) ---------------------------------------------------------
+
+const BOX_KEY: &str = "0707070707070707070707070707070707070707070707070707070707070707";
+
+fn with_mailbox(w: &World) {
+    edit(&w.app, |s| {
+        s.channel_mut(PUBLISH).publish = Some(StoredPublish {
+            site_url: "https://ourparty.github.io/party-site/".into(),
+            ..Default::default()
+        });
+        s.channel_mut(crate::outbound::RELAY).relay = Some(StoredRelay {
+            url: "https://mailbox.example.workers.dev".into(),
+            box_name: "party".into(),
+            key: BOX_KEY.into(),
+            poll_secs: 30,
+            ..Default::default()
+        });
+        for p in [w.dad, w.son] {
+            s.personal_link(p, false).unwrap();
+        }
+    });
+}
+
+fn key_of(w: &World, person: u32) -> String {
+    w.app
+        .lock()
+        .state
+        .person(person)
+        .unwrap()
+        .personal_key
+        .clone()
+}
+
+/// A message signed as the companion site signs it.
+fn signed(person: u32, key: &str, id: &str, t: u64, line: &str) -> RelayMessage {
+    use hmac::Mac;
+    let key: Vec<u8> = (0..64)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&key[i..i + 2], 16).unwrap())
+        .collect();
+    let mut mac = <hmac::Hmac<sha2::Sha256> as Mac>::new_from_slice(&key).unwrap();
+    mac.update(format!("party.v1.command\n{person}\n{id}\n{t}\n{line}").as_bytes());
+    let mac = crate::state::hex(&mac.finalize().into_bytes());
+    RelayMessage {
+        seq: 1,
+        person: person.to_string(),
+        id: id.into(),
+        body: format!(r#"{{"v":1,"line":"{line}","t":{t},"mac":"{mac}"}}"#),
+    }
+}
+
+/// Delivers messages and returns the answers handed in, in order.
+fn exchange(w: &World, messages: Vec<RelayMessage>) -> Vec<(String, RelayAnswer)> {
+    w.app.lock().state.relay_poll = Default::default();
+    let before = w.fake.calls("/sync").len();
+    *w.fake.mailbox.lock().unwrap() = messages;
+    drain(&w.app, &w.fake);
+    assert!(
+        w.fake.mailbox.lock().unwrap().is_empty(),
+        "everything got an answer"
+    );
+    w.fake.calls("/sync")[before..]
+        .iter()
+        .flat_map(|c| {
+            let sync: RelaySync =
+                miniframework::wire::decode(miniframework::wire::Format::Json, c.body.as_bytes())
+                    .unwrap();
+            sync.results
+        })
+        .map(|r| {
+            (
+                r.status,
+                miniframework::wire::decode(miniframework::wire::Format::Json, r.result.as_bytes())
+                    .unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn answer_of(w: &World, event: u32, person: u32) -> String {
+    w.app
+        .lock()
+        .state
+        .rsvp(event, person)
+        .map(|r| r.status.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn someone_outside_answers_through_the_mailbox_once() {
+    let w = world();
+    with_mailbox(&w);
+    let e = event(&w, "Picnic");
+    let m = signed(
+        w.son,
+        &key_of(&w, w.son),
+        "message-000000001",
+        now(),
+        &format!("rsvp E{e} going"),
+    );
+    let out = exchange(&w, vec![m.clone()]);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].0, "done");
+    assert_eq!((out[0].1.event, out[0].1.answer.as_str()), (e, "going"));
+    assert_eq!(answer_of(&w, e, w.son), "going");
+    let auth = &w.fake.calls("/sync")[0].headers;
+    assert!(auth
+        .iter()
+        .any(|(k, v)| k == "Authorization"
+            && v == "Bearer TEj3fIoUE-s4DmLBCaFzupHExt0MQca189KPr-ccaBQ"));
+    // They change their mind at the house; the mailbox then repeats itself.
+    edit(&w.app, |s| {
+        s.change_answer(w.son, e, |i, _| i.status = "no".into(), now())
+            .unwrap();
+    });
+    let again = exchange(&w, vec![m.clone()]);
+    assert_eq!(again, out, "the same answer as the first time");
+    // Nor under another spelling of the same person.
+    for spelling in [format!("+{}", w.son), format!("0{}", w.son)] {
+        let twin = RelayMessage {
+            person: spelling,
+            ..m.clone()
+        };
+        assert_eq!(exchange(&w, vec![twin])[0].1.code, "bad_link");
+    }
+    assert_eq!(answer_of(&w, e, w.son), "no", "and it did not run again");
+}
+
+#[test]
+fn forged_messages_change_nothing() {
+    let w = world();
+    with_mailbox(&w);
+    let e = event(&w, "Picnic");
+    let line = format!("rsvp E{e} going");
+    let (son, id, t) = (key_of(&w, w.son), "message-000000001", now());
+    let good = signed(w.son, &son, id, t, &line);
+    let dad_before = answer_of(&w, e, w.dad);
+    let edit_body = |from: &str, to: &str| RelayMessage {
+        body: good.body.replace(from, to),
+        ..good.clone()
+    };
+    let forged = vec![
+        signed(w.son, &"ab".repeat(32), "message-000000002", t, &line),
+        signed(w.dad, &son, "message-000000003", t, &line),
+        RelayMessage {
+            id: "message-000000004".into(),
+            ..good.clone()
+        },
+        RelayMessage {
+            person: w.dad.to_string(),
+            ..good.clone()
+        },
+        RelayMessage {
+            id: "message-000000005".into(),
+            ..edit_body("going", "no")
+        },
+        RelayMessage {
+            id: "message-000000006".into(),
+            body: "hello".into(),
+            ..good.clone()
+        },
+        RelayMessage {
+            person: "999".into(),
+            ..good.clone()
+        },
+        RelayMessage {
+            person: "+1".into(),
+            ..good.clone()
+        },
+    ];
+    let n = forged.len();
+    let out = exchange(&w, forged);
+    assert_eq!(out.len(), n);
+    for (status, a) in &out {
+        assert_eq!((status.as_str(), a.code.as_str()), ("refused", "bad_link"));
+    }
+    assert_eq!(answer_of(&w, e, w.son), "");
+    assert_eq!(answer_of(&w, e, w.dad), dad_before);
+    // The real one still works.
+    assert_eq!(exchange(&w, vec![good])[0].0, "done");
+}
+
+#[test]
+fn old_early_and_overtaken_commands_are_refused() {
+    let w = world();
+    with_mailbox(&w);
+    let e = event(&w, "Picnic");
+    let key = key_of(&w, w.son);
+    let code = |id: &str, t: u64, line: &str| {
+        exchange(&w, vec![signed(w.son, &key, id, t, line)])[0]
+            .1
+            .code
+            .clone()
+    };
+    let going = format!("rsvp E{e} going");
+    assert_eq!(
+        code("message-0000000old", now() - 9 * 86_400, &going),
+        "stale"
+    );
+    assert_eq!(code("message-00000early", now() + 3_600, &going), "clock");
+    assert_eq!(
+        code("message-0000000new", now(), &format!("rsvp E{e} no")),
+        ""
+    );
+    // Written before the "no", but the mailbox delivered it later.
+    assert_eq!(code("message-000000late", now() - 60, &going), "superseded");
+    assert_eq!(answer_of(&w, e, w.son), "no");
+}
+
+#[test]
+fn a_forgotten_message_cannot_run_again() {
+    let w = world();
+    with_mailbox(&w);
+    let e = event(&w, "Picnic");
+    let key = key_of(&w, w.son);
+    let t = now() - 1_000;
+    let first = signed(
+        w.son,
+        &key,
+        "message-0000first",
+        t,
+        &format!("rsvp E{e} going"),
+    );
+    assert_eq!(exchange(&w, vec![first.clone()])[0].0, "done");
+    // Junk with a huge time must not count: it would lock everyone out.
+    let mut junk = signed(w.son, &key, "message-000000junk", now(), "rsvp E1 no");
+    junk.body = junk
+        .body
+        .replace(&format!("\"t\":{}", now()), "\"t\":99999999999");
+    exchange(&w, vec![junk]);
+    for i in 0..80 {
+        let id = format!("message-fill-{i:04}");
+        exchange(
+            &w,
+            vec![signed(w.son, &key, &id, t + 1 + i, "rsvp E999 no")],
+        );
+    }
+    let floor = {
+        let inner = w.app.lock();
+        let r = inner.state.relay().unwrap();
+        assert!(r.done.len() <= 64, "bounded: {}", r.done.len());
+        assert!(r.done.iter().all(|d| d.id != first.id), "forgotten");
+        r.floor
+    };
+    assert!((t..now()).contains(&floor), "{floor}");
+    edit(&w.app, |s| {
+        s.change_answer(w.son, e, |i, _| i.status = "no".into(), now())
+            .unwrap();
+    });
+    assert_eq!(exchange(&w, vec![first])[0].1.code, "stale");
+    assert_eq!(answer_of(&w, e, w.son), "no");
+    let fresh = signed(
+        w.son,
+        &key,
+        "message-000000fresh",
+        now(),
+        &format!("rsvp E{e} maybe"),
+    );
+    assert_eq!(exchange(&w, vec![fresh])[0].0, "done", "others still work");
+}
+
+#[test]
+fn answers_through_the_mailbox_say_nothing_private() {
+    let w = world();
+    with_mailbox(&w);
+    let secret = event(&w, "Surprise for Son");
+    edit(&w.app, |s| {
+        s.update_event(
+            w.dad,
+            secret,
+            &EventInput {
+                visibility: Some("invite-only".into()),
+                ..Default::default()
+            },
+            now(),
+        )
+        .unwrap();
+    });
+    let key = key_of(&w, w.son);
+    let lines = [
+        format!("rsvp E{secret} going"),
+        "rsvp E4242 going".into(),
+        "going surprise".into(),
+        format!("event E{secret}"),
+        "events".into(),
+        "newlink".into(),
+        format!("rsvp E{secret} going note hi"),
+    ];
+    let messages = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| signed(w.son, &key, &format!("message-private-{i}"), now(), l))
+        .collect();
+    let codes: Vec<_> = exchange(&w, messages)
+        .into_iter()
+        .map(|(_, a)| a.code)
+        .collect();
+    assert_eq!(
+        codes[0], codes[1],
+        "a hidden event looks like one that doesn't exist"
+    );
+    assert_eq!(codes[0], "not_found");
+    assert!(codes[2..].iter().all(|c| c == "unsupported"), "{codes:?}");
+    for c in w.fake.calls("/sync") {
+        assert!(
+            !c.body.contains("Surprise") && !c.body.contains("Riverside"),
+            "{}",
+            c.body
+        );
+    }
+}
+
+#[test]
+fn an_emailed_link_answers_a_private_event_until_it_is_replaced() {
+    let w = world();
+    with_mailbox(&w);
+    edit(&w.app, |s| {
+        s.channel_mut(MAIL).mail = Some(StoredMail {
+            api_key: "xkeysib-test1234".into(),
+            sender_email: "bot@example.com".into(),
+            state: "ready".into(),
+            ..Default::default()
+        });
+    });
+    let e = event(&w, "Thanksgiving");
+    let mut gran = 0;
+    edit(&w.app, |s| {
+        s.update_event(
+            w.dad,
+            e,
+            &EventInput {
+                visibility: Some("invite-only".into()),
+                ..Default::default()
+            },
+            now(),
+        )
+        .unwrap();
+        gran = s
+            .add_person(
+                w.dad,
+                &NewPerson {
+                    display_name: "Grandma".into(),
+                    email: "gran@example.com".into(),
+                    household: 0,
+                },
+                now(),
+            )
+            .unwrap();
+        s.create_invite(
+            w.dad,
+            &InviteInput {
+                target_kind: "event".into(),
+                target: e,
+                person: gran,
+                ..Default::default()
+            },
+            now(),
+        )
+        .unwrap();
+    });
+    drain(&w.app, &w.fake);
+    let body = w.fake.calls("/smtp/email").pop().unwrap().body;
+    let old = key_of(&w, gran);
+    let start = format!("https://ourparty.github.io/party-site/#/k/{gran}.{old}.0.");
+    let link = &body[body.find(&start).expect(&body)..];
+    let link = &link[..link.find("\\n").unwrap()];
+    assert!(link.ends_with(&format!("/{e}")), "{link}");
+    // She never signed in anywhere, and answers from her own house.
+    let line = format!("rsvp E{e} going");
+    let first = signed(gran, &old, "message-grandma-01", now() - 5, &line);
+    assert_eq!(exchange(&w, vec![first])[0].1.answer, "going");
+    // A new link cancels the old one, here and at the mailbox.
+    edit(&w.app, |s| {
+        s.personal_link(gran, true).unwrap();
+    });
+    let stolen = signed(
+        gran,
+        &old,
+        "message-grandma-02",
+        now(),
+        &format!("rsvp E{e} no"),
+    );
+    assert_eq!(exchange(&w, vec![stolen])[0].1.code, "bad_link");
+    assert!(w.fake.calls("/sync").iter().any(|c| c
+        .body
+        .contains(&format!(r#""person":"{gran}","min_generation":1"#))));
+    assert!(w.app.lock().state.relay().unwrap().revoke.is_empty());
+}
+
+#[test]
+fn polling_an_empty_mailbox_writes_nothing_and_failures_wait() {
+    let w = world();
+    with_mailbox(&w);
+    drain(&w.app, &w.fake);
+    let commits = w.app.lock().state.commits;
+    for _ in 0..5 {
+        w.app.lock().state.relay_poll.next = 0;
+        drain(&w.app, &w.fake);
+    }
+    assert_eq!(w.app.lock().state.commits, commits, "no flash wear");
+    assert_eq!(w.fake.calls("/sync").len(), 6);
+    *w.fake.mailbox_status.lock().unwrap() = 401;
+    w.app.lock().state.relay_poll.next = 0;
+    drain(&w.app, &w.fake);
+    let poll = w.app.lock().state.relay_poll.clone();
+    assert!(poll.error.contains("doesn't accept"), "{}", poll.error);
+    assert!(poll.next >= now() + 55, "it doesn't hammer the mailbox");
+}
+
+#[test]
+fn the_manifest_names_the_mailbox_but_not_its_key() {
+    let w = world();
+    with_mailbox(&w);
+    let files = w.app.lock().state.published_files(1, now());
+    let all: String = files
+        .iter()
+        .map(|f| String::from_utf8_lossy(&f.bytes).into_owned())
+        .collect();
+    assert!(all.contains("https://mailbox.example.workers.dev"));
+    assert!(!all.contains(BOX_KEY) && !all.contains(&key_of(&w, w.son)));
 }

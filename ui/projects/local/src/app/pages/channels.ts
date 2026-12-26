@@ -1,5 +1,5 @@
 import { Component, inject, OnInit, signal } from '@angular/core';
-import { BotView, day, InboxEntry, JobView, MailView, Provider, PublishView } from 'party-core';
+import { BotView, day, InboxEntry, JobView, MailView, Provider, PublishView, RelayView } from 'party-core';
 import { Api, problem } from '../api';
 import { value } from './auth';
 
@@ -102,6 +102,26 @@ import { value } from './auth';
     </section>
 
     <section class="card">
+      <h2>Mailbox (Cloudflare)</h2>
+      <p>Lets people answer from outside with only their personal link. The board collects their answers; nobody connects to it.</p>
+      @if (relay(); as r) {
+        <p>State: <strong>{{ r.state }}</strong>@if (r.url) { · {{ r.url }} ({{ r.box_name }}) }@if (r.key_hint) { · key {{ r.key_hint }} }@if (r.last_poll) { · last checked {{ day(r.last_poll) }} }</p>
+        @if (r.error) { <p class="error">{{ r.error }}</p> }
+      }
+      <form (submit)="saveRelay($event)">
+        <label>Address <small>https://mailbox.you.workers.dev</small> <input [value]="relayUrl()" (input)="relayUrl.set(v($event))" /></label>
+        <label>Box <input [value]="relayBox()" (input)="relayBox.set(v($event))" /></label>
+        <label>Box key <small>64 hex digits, from make keys; empty = keep the current one</small> <input autocomplete="off" (input)="relayKey.set(v($event))" /></label>
+        <label>Check every <input type="number" min="15" max="600" [value]="relayPoll()" (input)="relayPoll.set(+v($event))" /> seconds</label>
+        <div class="actions">
+          <button type="submit" [disabled]="!relayUrl()">Save</button>
+          @if (relay()?.state !== 'off') { <button type="button" class="secondary" (click)="remove('relay')">Turn off</button> }
+        </div>
+      </form>
+      <p class="aside">Needs the companion site above. Copy personal links again after setting this up: older copies can't send answers.</p>
+    </section>
+
+    <section class="card">
       <h2>Delivery</h2>
       @if (dropped()) { <p class="error">{{ dropped() }} notification(s) dropped: the queue was full.</p> }
         <div class="delivery-grid" role="table" aria-label="Delivery queue">
@@ -143,6 +163,11 @@ export class Channels implements OnInit {
   readonly mail = signal<MailView | null>(null);
   readonly bot = signal<BotView | null>(null);
   readonly publish = signal<PublishView | null>(null);
+  readonly relay = signal<RelayView | null>(null);
+  readonly relayUrl = signal('');
+  readonly relayBox = signal('party');
+  readonly relayKey = signal('');
+  readonly relayPoll = signal(30);
   readonly providers = signal<Provider[]>([]);
   readonly jobs = signal<JobView[]>([]);
   readonly dropped = signal(0);
@@ -184,18 +209,26 @@ export class Channels implements OnInit {
       this.site.set(p.site_url);
       this.every.set(p.every_minutes);
     }
+    const r = this.relay();
+    if (r && r.state !== 'off') {
+      this.relayUrl.set(r.url);
+      this.relayBox.set(r.box_name);
+      this.relayPoll.set(r.poll_secs);
+    }
   }
 
   private async load(): Promise<void> {
     try {
-      const [mail, bot, publish, providers, delivery, inbox] = await Promise.all([
+      const [mail, bot, publish, providers, delivery, inbox, relay] = await Promise.all([
         this.api.get<MailView>('/api/v1/admin/mail', 'MailView'),
         this.api.get<BotView>('/api/v1/admin/bot', 'BotView'),
         this.api.get<PublishView>('/api/v1/admin/publish', 'PublishView'),
         this.api.get<{ providers: Provider[] }>('/api/v1/admin/providers', 'ProviderList'),
         this.api.get<{ jobs: JobView[]; dropped: number }>('/api/v1/admin/delivery', 'Delivery'),
         this.api.get<{ entries: InboxEntry[] }>('/api/v1/admin/inbox', 'InboxLog'),
+        this.api.get<RelayView>('/api/v1/admin/relay', 'RelayView'),
       ]);
+      this.relay.set(relay);
       this.mail.set(mail);
       this.bot.set(bot);
       this.publish.set(publish);
@@ -238,6 +271,12 @@ export class Channels implements OnInit {
     return this.act(() => this.api.send('PUT', '/api/v1/admin/publish', body, 'PublishView'));
   }
 
+  saveRelay(e: Event): Promise<void> {
+    e.preventDefault();
+    const body = { url: this.relayUrl(), box_name: this.relayBox(), key: this.relayKey(), poll_secs: this.relayPoll() };
+    return this.act(() => this.api.send('PUT', '/api/v1/admin/relay', body, 'RelayView'));
+  }
+
   publishNow(): Promise<void> {
     return this.act(() => this.api.send('POST', '/api/v1/admin/publish/now', undefined, 'PublishView'));
   }
@@ -251,7 +290,7 @@ export class Channels implements OnInit {
     return this.act(() => this.api.send('DELETE', `/api/v1/admin/providers/${id}`, undefined, 'Done'));
   }
 
-  remove(what: 'mail' | 'bot' | 'publish'): Promise<void> {
+  remove(what: 'mail' | 'bot' | 'publish' | 'relay'): Promise<void> {
     if (!confirm(`Turn ${what} off? Its settings are forgotten.`)) return Promise.resolve();
     return this.act(() => this.api.send('DELETE', `/api/v1/admin/${what}`, undefined, 'Done'));
   }

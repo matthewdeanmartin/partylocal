@@ -193,6 +193,8 @@ impl State {
                 .map(|b| b.handle.clone())
                 .unwrap_or_default(),
             public: files.iter().map(|f| f.path.clone()).collect(),
+            relay: self.relay().map(|r| r.url.clone()).unwrap_or_default(),
+            relay_box: self.relay().map(|r| r.box_name.clone()).unwrap_or_default(),
         };
         files.push(File {
             path: "data/manifest.json".into(),

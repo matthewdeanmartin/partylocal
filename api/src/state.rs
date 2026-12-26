@@ -111,6 +111,8 @@ pub struct State {
     pub origin: String,
     /// The bot's recent commands (RAM only).
     pub inbox_log: std::collections::VecDeque<crate::messages::InboxEntry>,
+    /// How polling the mailbox is going (RAM only).
+    pub relay_poll: crate::relay::RelayPoll,
     /// Each person's last bot-made change, for `undo` (RAM only): the event,
     /// the answer before, and when.
     pub undo: std::collections::HashMap<u32, (u32, Option<crate::messages::StoredRsvp>, u64)>,
@@ -323,6 +325,7 @@ impl State {
             next_job: next(meta.next_job, &mut parts.jobs.iter().map(|j| j.id)),
             origin: "http://party.local".into(),
             inbox_log: Default::default(),
+            relay_poll: Default::default(),
             undo: Default::default(),
             zone: crate::tz::Zone::parse(&meta.zone)
                 .unwrap_or_else(|_| crate::tz::Zone::parse(crate::tz::DEFAULT).expect("valid")),

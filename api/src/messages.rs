@@ -922,6 +922,9 @@ message! {
         4 instance: String,
         5 bot: String,
         6 public: Vec<String>,
+        /// The mailbox people can answer through ("" = none), and its box.
+        7 relay: String,
+        8 relay_box: String,
     }
 }
 
@@ -1083,6 +1086,8 @@ message! {
         14 personal_key: String,
         15 email_off: bool,
         16 dm_off: bool,
+        /// Raised with every new personal link, to cancel older ones at the mailbox.
+        17 relay_gen: u32,
     }
 }
 
@@ -1523,7 +1528,7 @@ message! {
 }
 
 message! {
-    /// `c<id>`: one channel's settings (1 mail, 2 bot, 3 publish, 4 providers).
+    /// `c<id>`: one channel's settings (1 mail, 2 bot, 3 publish, 4 providers, 5 relay).
     pub struct StoredChannel {
         1 id: u32,
         2 mail: Option<StoredMail>,
@@ -1532,5 +1537,130 @@ message! {
         5 providers: Vec<StoredProvider>,
         /// Notifications dropped because the outbound queue was full.
         6 dropped: u32,
+        7 relay: Option<StoredRelay>,
+    }
+}
+
+message! {
+    /// A message from the mailbox that was dealt with (`relay.rs`).
+    pub struct StoredRelayDone {
+        /// As the mailbox gave it, so not always one of ours.
+        1 person: String,
+        2 id: String,
+        /// When the sender signed it; 0 if the signature was wrong.
+        3 at: u64,
+        4 event: u32,
+        5 ok: bool,
+        /// The answer, as sent ([`RelayAnswer`]).
+        6 result: String,
+        7 sent: bool,
+    }
+}
+
+message! {
+    pub struct StoredRelay {
+        1 url: String,
+        2 box_name: String,
+        /// The box's key (64 hex digits), shared with the mailbox.
+        3 key: String,
+        4 poll_secs: u32,
+        5 done: Vec<StoredRelayDone>,
+        /// Commands signed at or before this are too old to tell from repeats.
+        6 floor: u64,
+        7 revoke: Vec<RelayRevoke>,
+    }
+}
+
+message! {
+    /// `PUT /api/v1/admin/relay`.
+    pub struct RelaySetup {
+        1 url: String,
+        2 box_name: String,
+        /// "" keeps the current key.
+        3 key: String,
+        4 poll_secs: u32,
+    }
+}
+
+message! {
+    pub struct RelayView {
+        /// `off`, `waiting`, `ready` or `failed`.
+        1 state: String,
+        2 url: String,
+        3 box_name: String,
+        4 key_hint: String,
+        5 poll_secs: u32,
+        6 last_poll: u64,
+        7 error: String,
+    }
+}
+
+// ---- the mailbox's own messages (microcontroller/apps/mailbox/docs/api.md) ----
+
+message! {
+    pub struct RelayMessage {
+        1 seq: u64,
+        2 person: String,
+        3 id: String,
+        4 body: String,
+    }
+}
+
+message! {
+    pub struct RelayInbox {
+        1 messages: Vec<RelayMessage>,
+        2 more: bool,
+    }
+}
+
+message! {
+    pub struct RelayResult {
+        1 person: String,
+        2 id: String,
+        /// `done` or `refused`.
+        3 status: String,
+        4 result: String,
+    }
+}
+
+message! {
+    pub struct RelayRevoke {
+        1 person: String,
+        2 min_generation: u32,
+    }
+}
+
+message! {
+    pub struct RelaySync {
+        1 results: Vec<RelayResult>,
+        2 revoke: Vec<RelayRevoke>,
+        3 after: u64,
+        4 limit: u32,
+    }
+}
+
+message! {
+    /// What the companion site puts in a message.
+    pub struct RelayBody {
+        1 v: u32,
+        /// One line of the bot's command language.
+        2 line: String,
+        3 t: u64,
+        /// HMAC-SHA-256 with the personal key, in hex.
+        4 mac: String,
+    }
+}
+
+message! {
+    /// What the board answers. The mailbox can read it, so it never holds a
+    /// title, a name or an address.
+    pub struct RelayAnswer {
+        1 v: u32,
+        2 event: u32,
+        /// `going`, `maybe`, `no` or `waitlist`.
+        3 answer: String,
+        4 plus: u32,
+        /// Why not ("" when it worked).
+        5 code: String,
     }
 }

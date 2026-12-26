@@ -188,6 +188,7 @@ export interface PublishView {
   state: string; repo: string; branch: string; site_url: string; every_minutes: number; last_published: number;
   generation: number; files: number; last_error: string; token_hint: string; last_commit: string;
 }
+export interface RelayView { state: string; url: string; box_name: string; key_hint: string; poll_secs: number; last_poll: number; error: string }
 export interface JobView { id: number; kind: string; to: string; subject: string; state: string; attempts: number; next_at: number; error: string; created: number }
 export interface InboxEntry { at: number; from: string; text: string; result: string }
 export interface Provider { id: number; name: string; base: string; trust: string }

@@ -225,6 +225,9 @@ function dispatch(b: Board, method: string, url: URL, body: Body): Reply {
         state: 'off', repo: '', branch: '', site_url: '', every_minutes: 0, last_published: 0, generation: 0, files: 0, last_error: '',
         token_hint: '', last_commit: '',
       });
+    case 'GET /api/v1/admin/relay':
+      admin();
+      return reply({ state: 'off', url: '', box_name: '', key_hint: '', poll_secs: 0, last_poll: 0, error: '' });
     case 'GET /api/v1/admin/providers':
       admin();
       return reply({ providers: [] });
@@ -237,6 +240,7 @@ function dispatch(b: Board, method: string, url: URL, body: Body): Reply {
     case 'PUT /api/v1/admin/mail':
     case 'PUT /api/v1/admin/bot':
     case 'PUT /api/v1/admin/publish':
+    case 'PUT /api/v1/admin/relay':
     case 'POST /api/v1/admin/publish/now':
     case 'POST /api/v1/admin/providers':
       admin();

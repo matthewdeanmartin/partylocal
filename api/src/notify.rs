@@ -56,8 +56,23 @@ impl State {
             !p.identities.is_empty() && !p.dm_off && self.bot().is_some()
         );
         if !p.email.is_empty() && !p.email_off && self.mail().is_some() {
-            if let Some((subject, text)) = crate::mail::notice_email(self, kind, &e, actor, &origin)
+            if let Some((subject, mut text)) =
+                crate::mail::notice_email(self, kind, &e, actor, &origin)
             {
+                // With a mailbox, the email carries a link to answer from anywhere.
+                if self.relay().is_some()
+                    && matches!(kind, "invited" | "changed" | "reminder")
+                    && !e.polling()
+                {
+                    let link = self.personal_link(to, false).unwrap_or_default();
+                    if !link.is_empty() {
+                        text = text.replacen(
+                            "\n\nAnswer at ",
+                            &format!("\n\nAnswer from anywhere:\n{link}/{event}\n(This link is only for you. Whoever has it can answer as you.)\n\nOr answer at "),
+                            1,
+                        );
+                    }
+                }
                 let organizer = self
                     .mail()
                     .map(|m| m.sender_email.clone())

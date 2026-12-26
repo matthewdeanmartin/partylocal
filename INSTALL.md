@@ -47,10 +47,15 @@ Everything published is public, history included, so the board only
 publishes public groups' public events, without addresses
 (`spec/05-companion-site.md`).
 
-1. **Make a free GitHub organization** for it (e.g. `ourparty`). Its sites
-   live at `https://ourparty.github.io/`, an origin no other site of yours
-   shares. That matters later, for personal links kept in the browser.
-2. In it, make two public repositories:
+1. **Choose an account.** All Pages sites of one GitHub account share an
+   origin, so any script on one of them can read the personal links that this
+   site keeps in the browser. Whoever has a link can answer as that person.
+   If your other sites run only code you trust, your own account is fine.
+   Otherwise use a custom domain or a free GitHub organization (`ourparty`
+   below).
+2. In it, make two public repositories. They are separate because the board
+   replaces its whole branch when it publishes, and so that its token can
+   change the data but never the site's code:
    - `party-data`: leave it empty. The board writes it.
    - `party-site`: the site itself (step 5).
 3. Make a **fine-grained personal access token**: resource owner the
@@ -62,7 +67,8 @@ publishes public groups' public events, without addresses
    **Publish now**. The first publication creates the branch.
 5. In `party-data` → Settings → Pages: deploy from the branch `main`, folder
    `/` (root).
-6. The site: run `make site demo` here, then copy `ui/dist/companion/browser/*`
+6. The site: run `make site demo` here (with `MAILBOX=https://…` if you set
+   up section 4, so that the page may connect there and nowhere else), then copy `ui/dist/companion/browser/*`
    to the root of `party-site`, and `ui/dist/demo/browser/*` to `party-site/demo/`.
    Copy `deploy/party-site/.github/` in too, and push. Its workflow publishes
    the repo to Pages (Settings → Pages → Source: GitHub Actions).
@@ -70,3 +76,23 @@ publishes public groups' public events, without addresses
 The site reads `../party-data/data/…` on the same origin. After a change on
 the board, expect the site to catch up within about 20 minutes: the board
 publishes at most every 10, and Pages caches for about 10.
+
+## 4. Answers from anywhere (Cloudflare, optional)
+
+With this, people answer from the companion site with only their personal link: no account, no app. The board
+still makes only outbound connections. You need section 3 first.
+
+1. Clone [microcontroller](https://github.com/matthewdeanmartin/microcontroller) beside this repo and follow
+   [the mailbox's deployment guide](https://github.com/matthewdeanmartin/microcontroller/blob/main/apps/mailbox/DEPLOY.md).
+   Name a box `party`. **On a paid Cloudflare plan, set the spending limits it describes first.**
+2. In the mailbox's `wrangler.toml`, set `ALLOWED_ORIGINS` to your site's origin, such as
+   `https://ourparty.github.io`, and deploy again.
+3. On the board, open **Channels → Mailbox**. Paste the mailbox's address, `party`, and the box's key.
+   The state turns to `ready` within a minute.
+4. **Publish now**, so the site learns about the mailbox.
+5. People copy their link again from their profile. Invitation emails include it from now on.
+
+**A personal link is like a house key:** whoever has it can answer as that person. "New link" on their profile
+cancels the old one.
+
+A mailbox on a custom domain works only in a site built with `MAILBOX=` set to it.

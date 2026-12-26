@@ -4,7 +4,7 @@
 use crate::api::{App, Inner};
 use crate::identity::{to_provider, Outcome};
 use crate::messages::*;
-use crate::outbound::{hint, BOT, MAIL, PUBLISH};
+use crate::outbound::{hint, BOT, MAIL, PUBLISH, RELAY};
 use miniframework::oauth::{OAuth, Poll};
 use miniframework::{uptime_ms, wall_ms, ApiError, Reply, Request};
 use std::sync::Arc;
@@ -66,6 +66,30 @@ fn bot_view(state: &crate::state::State) -> BotView {
             last_poll: b.last_poll,
             error: b.error.clone(),
             token_hint: hint(&b.token),
+        },
+    }
+}
+
+fn relay_view(state: &crate::state::State) -> RelayView {
+    match state.relay() {
+        None => RelayView {
+            state: "off".into(),
+            ..Default::default()
+        },
+        Some(r) => RelayView {
+            state: if !state.relay_poll.error.is_empty() {
+                "failed".into()
+            } else if state.relay_poll.last > 0 {
+                "ready".into()
+            } else {
+                "waiting".into()
+            },
+            url: r.url.clone(),
+            box_name: r.box_name.clone(),
+            key_hint: hint(&r.key),
+            poll_secs: r.poll_secs,
+            last_poll: state.relay_poll.last,
+            error: state.relay_poll.error.clone(),
         },
     }
 }
@@ -695,6 +719,74 @@ impl App {
                 self.mutate(|inner| {
                     inner.state.channel_mut(PUBLISH).publish = None;
                     inner.state.log(c.id, "publish.remove", "", now);
+                    Ok(())
+                })?;
+                reply.wire(req, &Done { ok: true });
+            }
+            ("GET", ["admin", "relay"]) => {
+                self.admin(req)?;
+                reply.wire(req, &relay_view(&self.lock().state));
+            }
+            ("PUT", ["admin", "relay"]) => {
+                let c = self.admin(req)?;
+                let setup: RelaySetup = req.decode()?;
+                let url = crate::relay::clean_url(&setup.url).ok_or_else(|| {
+                    ApiError::bad_request(
+                        "The mailbox's address looks like https://mailbox.you.workers.dev",
+                    )
+                })?;
+                let box_name = setup.box_name.trim().to_string();
+                if !crate::relay::valid_box(&box_name) {
+                    return Err(ApiError::bad_request(
+                        "A box name is letters, digits, - and _",
+                    ));
+                }
+                let view = self.mutate(|inner| {
+                    let s = &mut inner.state;
+                    let old = s.relay().cloned().unwrap_or_default();
+                    let key = match setup.key.trim() {
+                        "" => old.key.clone(),
+                        key => key.to_lowercase(),
+                    };
+                    if !crate::relay::valid_key(&key) {
+                        return Err(ApiError::bad_request(
+                            "Paste the box's key: 64 hex digits, from make keys",
+                        ));
+                    }
+                    // What was done stays known, or an old message could run again.
+                    let mut done = old.done;
+                    if old.url != url || old.box_name != box_name {
+                        done.iter_mut().for_each(|d| d.sent = true);
+                    }
+                    s.channel_mut(RELAY).relay = Some(StoredRelay {
+                        url,
+                        box_name,
+                        key,
+                        poll_secs: setup.poll_secs.clamp(15, 600),
+                        done,
+                        floor: old.floor,
+                        revoke: old.revoke,
+                    });
+                    s.relay_poll = Default::default();
+                    // The companion site finds the mailbox in the manifest.
+                    if let Some(p) = s.channel_mut(PUBLISH).publish.as_mut() {
+                        p.asked = true;
+                    }
+                    s.log(c.id, "relay.setup", "", now);
+                    Ok(relay_view(s))
+                })?;
+                reply.wire(req, &view);
+            }
+            ("DELETE", ["admin", "relay"]) => {
+                let c = self.admin(req)?;
+                self.mutate(|inner| {
+                    let s = &mut inner.state;
+                    s.channel_mut(RELAY).relay = None;
+                    s.relay_poll = Default::default();
+                    if let Some(p) = s.channel_mut(PUBLISH).publish.as_mut() {
+                        p.asked = true;
+                    }
+                    s.log(c.id, "relay.remove", "", now);
                     Ok(())
                 })?;
                 reply.wire(req, &Done { ok: true });
