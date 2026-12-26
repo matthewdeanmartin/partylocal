@@ -92,6 +92,9 @@ still makes only outbound connections. You need section 3 first.
 4. **Publish now**, so the site learns about the mailbox.
 5. People copy their link again from their profile. Invitation emails include it from now on.
 
+`python tools/setup-outside.py` does the board's part of sections 3 and 4 for you. It reads the GitHub token
+(`PARTY_TOKEN`) and the box key from files, and asks for an admin's PIN. Run it with `--help` first.
+
 **A personal link is like a house key:** whoever has it can answer as that person. "New link" on their profile
 cancels the old one.
 

@@ -3,6 +3,11 @@
 What was installed when, and what was found. Newest entries are near the top. The commands in old
 entries may no longer exist; [DEPLOY.md](DEPLOY.md) has the current ones.
 
+## 2026-12-25: answers through the mailbox
+
+App-only update over COM6, app `129f4f8f84`, framework `c66c09ec57`, 2,699,648 bytes (64.4%). The board started by itself.
+The strict probe passed with 43 assets. `bot.poll` fails because `mastomini.local` was off the network that evening.
+
 ## Board identity
 
 | | |
