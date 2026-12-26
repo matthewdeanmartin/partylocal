@@ -14,7 +14,7 @@ and the work plan is [spec/sprints.md](spec/sprints.md).
 | Path | What |
 |---|---|
 | `api/` | Rust: the API, the record store, desktop and `party-s3` binaries |
-| `ui/` | Angular workspace: `local` (served by the board), `companion` (GitHub Pages) and its `demo` build, `party-core` and `party-ng` (shared), `party-demo` (the fake board) and five alternative UIs `ui-*` |
+| `ui/` | Angular workspace: `local` (served by the board), `companion` (Cloudflare Pages) and its `demo` build, `party-core` and `party-ng` (shared), `party-demo` (the fake board) and five alternative UIs `ui-*` |
 | `tools/` | `build-s3.sh` (compile only), `manifest.py`, `deploy-s3.py` (guarded USB flashing) |
 | `spec/` | the specification, roadmap and sprints |
 

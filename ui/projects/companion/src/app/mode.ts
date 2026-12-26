@@ -3,8 +3,7 @@
 export const MODE: 'live' | 'demo' = 'live';
 
 /**
- * Where the board publishes (spec/05-companion-site.md#two-repos-one-owner):
- * the data repo is a sibling project site under the same GitHub
- * organization, so a relative path reaches it on the same origin.
+ * Where the board publishes (spec/05-companion-site.md#two-places). The
+ * page says so in a meta tag, which `make site DATA=` sets.
  */
-export const DATA_BASE = '../party-data/';
+export const DATA_BASE = document.querySelector<HTMLMetaElement>('meta[name="party-data"]')?.content || '../party-data/';

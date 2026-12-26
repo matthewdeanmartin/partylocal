@@ -3,12 +3,13 @@
   <head>
     <meta charset="utf-8" />
     <title>party</title>
-    <!-- Relative: GitHub Pages serves project sites under /<repo>/. -->
+    <!-- Relative, so it works at the root of a site or under a path. -->
     <base href="./" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <!-- Scripts only from this origin; and connections only here and to a mailbox (spec/08-relay.md).
-         A mailbox on another domain has to be added to connect-src. -->
+    <!-- Where the board publishes. tools/site-config.mjs sets this and connect-src. -->
+    <meta name="party-data" content="../party-data/" />
+    <!-- Scripts only from this origin; and connections only here, to the data and to a mailbox (spec/08-relay.md). -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.workers.dev; base-uri 'self'; form-action 'none'" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🎉%3C/text%3E%3C/svg%3E" />
   </head>

@@ -1,6 +1,6 @@
 // Answering through the mailbox (spec/08-relay.md). The board trusts a
 // message only if it is signed with the person's own key, which stays in
-// this browser: the mailbox gets the signature, never the key.
+// the open page: the mailbox gets the signature, never the key.
 
 /** What a personal link holds. */
 export interface PersonalLink {

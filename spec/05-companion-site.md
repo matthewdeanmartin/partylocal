@@ -1,35 +1,38 @@
 # 05 — Companion site, publication and encryption
 
-The companion site is a static Angular app on GitHub Pages. It shows what the
+The companion site is a static Angular app on Cloudflare Pages. It shows what the
 board last published, decrypts what the viewer's keys open, and sends commands as
 DMs through the viewer's own Mastodon account. It has no backend.
 
-## Two repos, one owner
+## Two places
 
-| Repo | Contents | Who writes it |
+| Place | Contents | Who writes it |
 |---|---|---|
-| `party-site` | the built companion app (and the demo, under `/demo/`) | a GitHub Action, on release |
-| `party-data` | `data/` only: manifest, public JSON, sealed envelopes, keyrings, public `.ics` | **the board**, through the GitHub API |
+| A Cloudflare Pages project, e.g. `ourparty.pages.dev` | the built companion app and nothing else | `make deploy-site` |
+| The GitHub repo `party-data`, on GitHub Pages | `data/` only: manifest, public JSON, sealed envelopes, keyrings, public `.ics` | **the board**, through the GitHub API |
 
-Both publish through Pages. GitHub Pages sends `Access-Control-Allow-Origin: *`,
-so the site can fetch the data repo's files from another path.
+GitHub Pages sends `Access-Control-Allow-Origin: *`, so the site can read the
+data from its own address.
 
-Why two repos: the board's token can then only touch data (a fine-grained token
+Why two: the board's token can then only touch data (a fine-grained token
 with Contents read/write on `party-data` alone), site deploys and data pushes never
 race, and the data repo can drop its history freely.
 
 ### Own the origin
 
 Every project site of one GitHub account shares the origin
-`https://<account>.github.io`, so any other Pages project of that account can
-read the companion site's `localStorage`, which holds personal keys and the
-browser's Mastodon token. **Install both repos under a dedicated free GitHub
-organization** (for example `ourparty`), so the origin `https://ourparty.github.io`
-belongs to party alone. The install guide makes this step one. A custom domain
-also works, but costs money, so it isn't the default.
+`https://<account>.github.io`, so a bug in any of them could read what this site
+holds. Until 2026-12-26 the site was one of them and kept personal links in
+`localStorage`. Now:
 
-The site sends a strict CSP (meta tag): scripts from its own origin only,
-`connect-src` limited to its own origin, the data path and Mastodon instances.
+- **The site has an origin to itself.** Nothing else goes in its Pages project, not even the demo.
+- **Personal keys stay in memory.** A reload or a closed tab forgets them, and people open their link again.
+  Anything that would save a key, such as "remember me" or a Mastodon token, needs a decision here first.
+- **The data's origin is trusted for data only.** It's shared, so another site there can't run code here, and
+  what it can influence is limited to what the published files say.
+
+The CSP (meta tag) allows scripts from the site's own origin only, and connections to itself, the data
+and the mailbox. `frame-ancestors` and the other headers are in the companion's `_headers`.
 No analytics, no third-party scripts.
 
 ## Data classes
@@ -69,12 +72,11 @@ can make an event's address `sealed` ("the usual place").
 Each person has a `personal_key`. Their **personal link** is
 
 ```
-https://ourparty.github.io/party-site/#/k/<person id>.<personal key, base64url>
+https://ourparty.pages.dev/#/k/<person id>.<personal key, base64url>
 ```
 
-The key is in the fragment, so it never reaches GitHub's servers. The site
-stores it in `localStorage` (with "forget this device") and removes it from the
-address bar.
+The key is in the fragment, so it never reaches Cloudflare's servers. The site
+keeps it in memory only and removes it from the address bar.
 
 For each person the board publishes `data/k/<h>.json.enc`, where
 `h = HMAC(board secret, person id)` truncated to 128 bits (the file name
@@ -160,7 +162,7 @@ public API.
 
 ## Demo site
 
-`/demo/` is the same build with a `DemoDataSource` and a `DemoBot`:
+The demo (published from the `party-site` repo, on GitHub Pages) is the same build with a `DemoDataSource` and a `DemoBot`:
 
 - Bundled fictional instance: 3 households, ~20 people, a club with a weekly
   series, a potluck with a bring list, an outing with rides, a dinner with a

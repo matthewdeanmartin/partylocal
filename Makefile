@@ -18,6 +18,7 @@ help:
 	  'make web-dev     the board'"'"'s UI (Club House) on http://localhost:4200, proxying /api to :8090; APP=local for Classic' \
 	  'make run-bundle  build the board'"'"'s UI and serve UI + API from :8090' \
 	  'make site        build the companion site (ui/dist/companion)' \
+	  'make deploy-site DATA=.. PAGES=.. [MAILBOX=..]   publish the companion site to Cloudflare Pages' \
 	  'make demo        build the companion demo (ui/dist/demo)' \
 	  '' \
 	  'No board (the API is faked in the browser, data in localStorage; see DEMO.md):' \
@@ -36,7 +37,7 @@ test: test-rust test-web test-tools
 .PHONY: test-tools
 test-tools:
 	uv run --no-project python -m unittest discover -s tools -p test_manifest.py
-	node --test tools/check-assets.test.mjs
+	node --test tools/check-assets.test.mjs tools/site-config.test.mjs
 
 test-rust:
 	cd $(API) && $(CARGO) test
@@ -67,10 +68,20 @@ web:
 	cd $(UI) && npx ng build $(BOARD_UI)
 	node $(MINIFRAMEWORK)/tools/bundle-web.mjs $(UI)/dist/$(BOARD_UI)/browser $(API)/.embuild/web
 
-# MAILBOX=https://mailbox.you.workers.dev lets the page connect there and nowhere else.
+# DATA=https://you.github.io/party-data/ is where the board publishes, and
+# MAILBOX=https://mailbox.you.workers.dev is optional. The page may connect to
+# those two and nowhere else.
 site:
 	cd $(UI) && npx ng build companion
-	@[ -z "$(MAILBOX)" ] || sed -i 's#https://\*\.workers\.dev#$(MAILBOX)#' $(UI)/dist/companion/browser/index.html
+	@[ -z "$(DATA)" ] || node tools/site-config.mjs $(UI)/dist/companion/browser/index.html "$(DATA)" "$(MAILBOX)"
+
+# Publishes to Cloudflare Pages. Give the site a project of its own.
+WRANGLER ?= ../microcontroller/apps/mailbox/node_modules/.bin/wrangler
+.PHONY: deploy-site
+deploy-site:
+	@[ -n "$(DATA)" ] && [ -n "$(PAGES)" ] || { echo 'Set DATA=https://you.github.io/party-data/ and PAGES=<Cloudflare Pages project> (INSTALL.md section 3).' >&2; exit 2; }
+	"$(MAKE)" --no-print-directory site DATA="$(DATA)" MAILBOX="$(MAILBOX)"
+	WRANGLER_SEND_METRICS=false $(WRANGLER) pages deploy $(UI)/dist/companion/browser --project-name "$(PAGES)" --branch main
 
 demo:
 	cd $(UI) && npx ng build companion --configuration demo

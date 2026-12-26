@@ -12,11 +12,12 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { configure } from './site-config.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const mailboxDir = process.env.MAILBOX ?? join(root, '../microcontroller/apps/mailbox');
 const { chromium } = createRequire(join(root, 'ui/package.json'))('@playwright/test');
-const [PARTY, SITE, MAILBOX] = ['http://127.0.0.1:8097', 'http://127.0.0.1:4309', 'http://127.0.0.1:8791'];
+const [PARTY, SITE, DATA, MAILBOX] = ['http://127.0.0.1:8097', 'http://127.0.0.1:4309', 'http://127.0.0.1:4310', 'http://127.0.0.1:8791'];
 const work = mkdtempSync(join(tmpdir(), 'party-relay-'));
 const shots = join(root, 'ui/test-results/relay-walk');
 mkdirSync(shots, { recursive: true });
@@ -72,18 +73,17 @@ const startParty = async () => {
 
 const published = {};
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+// Another origin, as on GitHub Pages, which allows every site to read it.
+const data = createServer((q, r) => {
+  const file = published[new URL(q.url, DATA).pathname.slice('/party-data/'.length)];
+  r.writeHead(file ? 200 : 404, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }).end(JSON.stringify(file ?? {}));
+});
 const site = createServer((q, r) => {
   const path = normalize(decodeURIComponent(new URL(q.url, SITE).pathname)).replaceAll('\\', '/');
-  if (path.startsWith('/party-data/')) {
-    const file = published[path.slice('/party-data/'.length)];
-    r.writeHead(file ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify(file ?? {}));
-    return;
-  }
   try {
-    const name = path.replace('/party-site/', '') || 'index.html';
+    const name = path.slice(1) || 'index.html';
     let body = readFileSync(join(root, 'ui/dist/companion/browser', name));
-    // The real policy, plus this test's mailbox.
-    if (name === 'index.html') body = body.toString().replace('https://*.workers.dev', MAILBOX);
+    if (name === 'index.html') body = configure(body.toString(), `${DATA}/party-data/`, MAILBOX);
     r.writeHead(200, { 'Content-Type': types[extname(name)] ?? 'application/octet-stream' }).end(body);
   } catch {
     r.writeHead(404).end();
@@ -102,6 +102,7 @@ try {
   ], { cwd: mailboxDir, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: 'true' } });
   await until('the mailbox', async () => (await fetch(`${MAILBOX}/health`)).ok, 90_000);
   await new Promise((r) => site.listen(4309, '127.0.0.1', r));
+  await new Promise((r) => data.listen(4310, '127.0.0.1', r));
   let party = await startParty();
 
   const dad = new Person();
@@ -114,7 +115,7 @@ try {
   const picnic = (await dad.call('POST', `groups/${group.id}/events`, { title: 'Picnic', start: soon, visibility: 'public' })).event;
   const surprise = (await dad.call('POST', `groups/${group.id}/events`, { title: 'Surprise dinner', start: soon, visibility: 'invite-only', invitees: [me.id] })).event;
   for (const id of [me.id, group.id, picnic.id, surprise.id]) assert.ok(Number.isInteger(id) && id > 0, 'the board gave ids');
-  await dad.call('PUT', 'admin/publish', { repo: 'ourparty/party-data', branch: 'main', token: '', site_url: 'https://ourparty.github.io/party-site/', every_minutes: 10 });
+  await dad.call('PUT', 'admin/publish', { repo: 'ourparty/party-data', branch: 'main', token: '', site_url: 'https://ourparty.pages.dev/', every_minutes: 10 });
   await dad.call('PUT', 'admin/relay', { url: MAILBOX, box_name: 'party', key, poll_secs: 15 });
   published['data/manifest.json'] = { v: 1, generation: 1, created: Math.floor(Date.now() / 1000), instance: 'party', bot: '', public: [], relay: MAILBOX, relay_box: 'party' };
   published['data/public/groups.json'] = { groups: [{ id: group.id, slug: 'neighbours', name: 'Neighbours', about: '', kind: '', join: 'open', member_count: 2, hashtag: '' }] };
@@ -124,8 +125,8 @@ try {
 
   const link = (await son.call('POST', 'me/link', {})).personal_link;
   const personalKey = link.split('.').find((p) => /^[0-9a-f]{64}$/.test(p));
-  assert.ok(personalKey && link.startsWith('https://ourparty.github.io/party-site/#/k/'), link);
-  const local = link.replace('https://ourparty.github.io', SITE);
+  assert.ok(personalKey && link.startsWith('https://ourparty.pages.dev/#/k/'), link);
+  const local = link.replace('https://ourparty.pages.dev', SITE);
 
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 390, height: 760 } });
@@ -135,8 +136,9 @@ try {
   page.on('pageerror', (e) => problems.push(String(e)));
 
   // A stranger sees the event and no buttons.
-  await page.goto(`${SITE}/party-site/#/event/${picnic.id}`);
+  await page.goto(`${SITE}/#/event/${picnic.id}`);
   await page.getByRole('heading', { name: 'Picnic' }).waitFor();
+  await page.getByText('Open the link in your invitation').waitFor();
   assert.equal(await page.getByText('Are you coming?').count(), 0);
   step('a stranger can read a public event but not answer');
 
@@ -161,11 +163,19 @@ try {
   assert.equal(await answer(picnic.id), 'maybe');
   step('an answer sent while the board was off waited for it');
 
+  const saved = await page.evaluate(async () => [localStorage.length, sessionStorage.length, document.cookie.length, (await indexedDB.databases()).length]);
+  assert.deepEqual(saved, [0, 0, 0, 0], 'nothing is saved in the browser');
   await page.reload();
-  await page.getByText("You're down as a maybe.").waitFor();
-  step('the page remembers after a reload');
+  await page.getByText('Open the link in your invitation').waitFor();
+  assert.equal(await page.getByText('Are you coming?').count(), 0);
+  step('nothing was saved in the browser, and a reload forgets who you are');
 
-  await page.goto(`${SITE}/party-site/#/event/${surprise.id}`);
+  await page.goto('about:blank');
+  await page.goto(`${local}/${picnic.id}`);
+  await page.getByText("You're down as a maybe.").waitFor();
+  step('opening the link again shows the earlier answer');
+
+  await page.goto(`${SITE}/#/event/${surprise.id}`);
   await page.getByText("This one isn't public").waitFor();
   await page.getByRole('button', { name: "Can't make it" }).click();
   await page.getByText("You're not going.").waitFor({ timeout: 60_000 });
@@ -202,6 +212,7 @@ try {
 } finally {
   await browser?.close();
   site.close();
+  data.close();
   for (const c of [...running]) stop(c);
   await pause(500);
   rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });

@@ -59,6 +59,7 @@ def main() -> None:
     p.add_argument("--env", type=Path, default=ROOT.parent / ".env", help="has PARTY_TOKEN")
     p.add_argument("--keys", type=Path, default=ROOT.parent / "microcontroller/apps/mailbox/.env.cloudflare.json")
     p.add_argument("--owner", default="matthewdeanmartin")
+    p.add_argument("--site", default="https://partylocal.pages.dev/", help="the companion site's address")
     p.add_argument("--mailbox", default="https://mailbox.matthewdeanmartin.workers.dev")
     o = p.parse_args()
     token = dotenv(o.env, "PARTY_TOKEN")
@@ -68,8 +69,7 @@ def main() -> None:
     me = board.call("POST", "auth/pin", {"login": input("Your name or email on Party: ").strip(), "pin": getpass.getpass("PIN (hidden): ")})
     if me.get("role") != "admin":
         sys.exit("That account isn't an admin.")
-    site = f"https://{o.owner}.github.io/party-site/"
-    board.call("PUT", "admin/publish", {"repo": f"{o.owner}/party-data", "branch": "main", "token": token, "site_url": site, "every_minutes": 10})
+    board.call("PUT", "admin/publish", {"repo": f"{o.owner}/party-data", "branch": "main", "token": token, "site_url": o.site, "every_minutes": 10})
     board.call("PUT", "admin/relay", {"url": o.mailbox, "box_name": "party", "key": key, "poll_secs": 30})
     print("Saved. Waiting for the board to use them...")
     for _ in range(24):

@@ -3,52 +3,37 @@ import { Router } from '@angular/router';
 import { answerLine, latestFor, Outbox, parseLink, PersonalLink, RelayChoice, RelayClient, RelayError, signCommand, tell } from 'party-core';
 import { Data } from './app';
 
-const STORED = 'party.link';
-
-/** Who this browser belongs to: the personal link it was opened with. */
+/**
+ * Who opened this page: the personal link it came with. Kept in memory only.
+ * Browser storage would leave the key for any other script on this origin.
+ */
 @Injectable({ providedIn: 'root' })
 export class Identity {
   private readonly data = inject(Data);
-  readonly link = signal<PersonalLink | null>(this.load());
+  readonly link = signal<PersonalLink | null>(null);
   /** Null without a mailbox, or with a link from before there was one. */
   readonly client = computed(() => {
     const link = this.link();
     const m = this.data.snapshot()?.manifest;
     return link?.token && m?.relay && m.relay_box ? new RelayClient(m.relay, m.relay_box, link) : null;
   });
+  /** Whether the house has a mailbox at all. */
+  readonly mailbox = computed(() => !!this.data.snapshot()?.manifest?.relay);
   readonly canAnswer = computed(() => this.client() !== null);
-
-  private load(): PersonalLink | null {
-    try {
-      return parseLink(localStorage.getItem(STORED) ?? '');
-    } catch {
-      return null; // storage is blocked
-    }
-  }
 
   open(raw: string): boolean {
     const link = parseLink(raw);
     if (!link) return false;
     this.link.set(link);
-    try {
-      localStorage.setItem(STORED, raw);
-    } catch {
-      // It still works until this page closes.
-    }
     return true;
   }
 
   forget(): void {
     this.link.set(null);
-    try {
-      localStorage.removeItem(STORED);
-    } catch {
-      // Nothing was stored.
-    }
   }
 }
 
-/** `#/k/<link>[/<event>]`: keeps the link, and takes it out of the address bar. */
+/** `#/k/<link>[/<event>]`: uses the link, and takes it out of the address bar. */
 @Component({
   selector: 'party-link-page',
   template: `@if (bad()) { <p class="card error" role="alert">That link isn't complete. Open it again from the message it came in.</p> }`,
@@ -88,6 +73,8 @@ export class LinkPage implements OnInit {
       @if (error() && attempt) { <button type="button" class="secondary" [disabled]="busy()" (click)="deliver()">Try again</button> }
     } @else if (me.link() && !me.link()!.token) {
       <p class="aside">Your link is from before you could answer here. Ask for a new one.</p>
+    } @else if (open() && me.mailbox()) {
+      <p class="aside">Invited? Open the link in your invitation to answer here.</p>
     }
   `,
 })

@@ -8,7 +8,7 @@ Built on miniframework, which must be cloned beside this repo (`../microcontroll
 | Path | What |
 |---|---|
 | `api/` | The server and the `party-s3` firmware. Routes are in `src/api.rs` and `src/api_more.rs`, storage in `src/records.rs` |
-| `ui/` | Angular workspace: `local` (on the board), `companion` (GitHub Pages) and its demo |
+| `ui/` | Angular workspace: `local` (on the board), `companion` (Cloudflare Pages) and its demo |
 | `tools/` | Build script, manifest checks, first install |
 | `spec/` | What to build and in which order |
 

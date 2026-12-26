@@ -23,7 +23,8 @@ companion browser ── POST messages ──► mailbox ◄── POST sync ─
 The mailbox can read, lose, delay, reorder and repeat messages, so the board trusts nothing it says.
 
 - **A personal link** is `#/k/<person>.<personal key>.<generation>.<mailbox signature>[/<event>]`. The last two parts only
-  allow leaving a message. The personal key signs, and never leaves the browser.
+  allow leaving a message. The personal key signs. It never leaves
+  the page, which keeps it in memory and never saves it.
 - **A message** is `{"v":1,"line","t","mac"}`, where `mac` is HMAC-SHA-256 with the personal key over
   `party.v1.command\n<person>\n<message id>\n<t>\n<line>`. `api/src/relay.rs` and `party-core/relay.ts` share a test vector.
 - **Repeats** get the first answer again and don't run again. The effect, the message id and the answer are saved in one
@@ -54,6 +55,8 @@ in the bot's language is refused, because looking up a name would search private
 - Private calendar URLs (`/cal/<h>.ics`), which the first design had.
 - Guests, bring lists, rides and shifts from the companion site.
 - Showing private events' details, which needs sealed data (Sprint 9).
+- **Links for one event only.** Today a link answers any event as that person. A key per person and event, derived on
+  the board, would limit a forwarded email to one answer. It changes the board, the emails and the page.
 - Encrypting messages, so that the mailbox couldn't see event numbers either.
 
 `make relay-walk` runs the Worker, the board's server and the companion site together on one PC.

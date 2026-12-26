@@ -173,7 +173,7 @@ export class EventPage implements OnInit {
 }
 
 /**
- * The companion site on GitHub Pages (spec/05-companion-site.md): what the
+ * The companion site (spec/05-companion-site.md): what the
  * board last published, and a way to answer through the mailbox (answer.ts).
  * Sealed data (Sprint 9) and answering through Mastodon (Sprint 10) come later.
  */
@@ -192,7 +192,7 @@ export class EventPage implements OnInit {
       }
       <router-outlet />
       @if (me.link()) {
-        <p class="aside">This browser has your personal link. <button type="button" class="secondary" (click)="me.forget()">Forget it here</button></p>
+        <p class="aside">This page is using your personal link. It isn't saved: close the page and it's gone. <button type="button" class="secondary" (click)="me.forget()">Forget it now</button></p>
       }
       @if (!data.source.demo) {
         <p class="aside">At the house? Open <a href="http://party.local/">party.local</a> on the home Wi-Fi for everything.</p>

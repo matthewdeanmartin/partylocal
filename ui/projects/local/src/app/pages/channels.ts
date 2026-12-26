@@ -79,7 +79,7 @@ import { value } from './auth';
     </section>
 
     <section class="card">
-      <h2>Companion site (GitHub Pages)</h2>
+      <h2>Companion site</h2>
       @if (publish(); as p) {
         <p>State: <strong>{{ p.state }}</strong>@if (p.repo) { · {{ p.repo }} ({{ p.branch }}) }@if (p.last_published) { · published {{ day(p.last_published) }}, generation {{ p.generation }}, {{ p.files }} files }</p>
         @if (p.last_error) { <p class="error">{{ p.last_error }}</p> }
@@ -88,7 +88,7 @@ import { value } from './auth';
         <label>Data repo <small>owner/name, e.g. ourparty/party-data</small> <input [value]="repo()" (input)="repo.set(v($event))" /></label>
         <label>Branch <input [value]="branch()" (input)="branch.set(v($event))" /></label>
         <label>Token <small>fine-grained, Contents read/write on that repo only</small> <input autocomplete="off" (input)="ghToken.set(v($event))" /></label>
-        <label>Site address <small>https://ourparty.github.io/party-site/</small> <input [value]="site()" (input)="site.set(v($event))" /></label>
+        <label>Site address <small>https://ourparty.pages.dev/</small> <input [value]="site()" (input)="site.set(v($event))" /></label>
         <label>Publish at most every <input type="number" min="10" max="1440" [value]="every()" (input)="every.set(+v($event))" /> minutes</label>
         <div class="actions">
           <button type="submit">Save</button>

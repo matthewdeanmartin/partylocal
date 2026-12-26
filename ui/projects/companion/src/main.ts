@@ -4,7 +4,8 @@ import { provideRouter, Routes, withComponentInputBinding, withHashLocation } fr
 import { App, EventPage, GroupPage, Landing } from './app/app';
 import { LinkPage } from './app/answer';
 
-// Hash routing: GitHub Pages has no fallback to index.html for unknown paths.
+// Hash routing: a static host needs no fallback to index.html, and a personal
+// link stays in the fragment, which browsers never send.
 const routes: Routes = [
   { path: '', component: Landing, title: 'party' },
   { path: 'group/:ref', component: GroupPage, title: 'Group · party' },

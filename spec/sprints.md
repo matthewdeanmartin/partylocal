@@ -274,6 +274,9 @@ repos, then a live publication.
 - The firmware builds at 64.4% of its slot. It has not been flashed.
 - The Worker, `party-site` and `party-data` are live since 2026-12-25. A throwaway server on the PC took an answer
   through them in about 6 seconds.
+- **2026-12-26:** the site moved to `partylocal.pages.dev` and stopped saving personal links, because every GitHub Pages
+  site of the account could read them. `party-site` keeps the demo and a page that removes a saved link.
+- **Next:** links for one event only ([08](08-relay.md#not-built)).
 - **Owner's steps:** set a spending limit, update the board, make the token for `party-data`, and paste the key.
 
 ## Sprint 13: hardening and v0.1 release
