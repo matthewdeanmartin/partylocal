@@ -113,6 +113,9 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5.0.1
         with:
+      - name: Apply security policies to the built pages
+        working-directory: .
+        run: python3 -X utf8 partylocal/.github/pages_policy.py .pages-site
           path: .pages-site
 
       - name: Deploy Pages
