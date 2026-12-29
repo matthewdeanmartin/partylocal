@@ -68,9 +68,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7.2.0
         with:
-          node-version: '22'
+          node-version: '26'
           cache: npm
           cache-dependency-path: partylocal/ui/package-lock.json
+      - name: Install the latest npm
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/partylocal/.github/npm.sh"
 
       - name: Install dependencies
         working-directory: partylocal/ui
@@ -110,12 +113,12 @@ jobs:
           # Jekyll would otherwise ignore files beginning with an underscore.
           touch .pages-site/.nojekyll
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5.0.1
-        with:
       - name: Apply security policies to the built pages
         working-directory: .
         run: python3 -X utf8 partylocal/.github/pages_policy.py .pages-site
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5.0.1
+        with:
           path: .pages-site
 
       - name: Deploy Pages

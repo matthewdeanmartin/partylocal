@@ -44,13 +44,16 @@ if [[ -d $idf ]]; then
   export IDF_PYTHON_ENV_PATH="C:/Espressif/python_env/idf5.5_py3.11_env"
   export ESP_ROM_ELF_DIR="C:/Espressif/tools/esp-rom-elfs/20241011"
   export PATH="$idf/tools:/c/Espressif/python_env/idf5.5_py3.11_env/Scripts:/c/Espressif/tools/cmake/3.30.2/bin:/c/Espressif/tools/ninja/1.12.1:$PATH"
-  export LIBCLANG_PATH="$(cygpath -m "$USERPROFILE")/.rustup/toolchains/esp/xtensa-esp32-elf-clang/esp-clang/bin/libclang.dll"
+  LIBCLANG_PATH="$(cygpath -m "$USERPROFILE")/.rustup/toolchains/esp/xtensa-esp32-elf-clang/esp-clang/bin/libclang.dll"
+  export LIBCLANG_PATH
   # The IDF's own GCC must win over the one rustup bundles (too new for IDF 5.5).
-  export PATH="/c/Espressif/tools/xtensa-esp-elf/esp-14.2.0_20251107/xtensa-esp-elf/bin:$(cygpath -u "$USERPROFILE")/.rustup/toolchains/esp/xtensa-esp32-elf-clang/esp-clang/bin:$(cygpath -u "$USERPROFILE")/.rustup/toolchains/esp/xtensa-esp-elf/bin:$PATH"
+  PATH="/c/Espressif/tools/xtensa-esp-elf/esp-14.2.0_20251107/xtensa-esp-elf/bin:$(cygpath -u "$USERPROFILE")/.rustup/toolchains/esp/xtensa-esp32-elf-clang/esp-clang/bin:$(cygpath -u "$USERPROFILE")/.rustup/toolchains/esp/xtensa-esp-elf/bin:$PATH"
+  export PATH
   # Calling the rustup proxy would put its GCC first again; use the esp
   # toolchain's cargo and rustc directly.
   esp_bin="$(cygpath -u "$USERPROFILE")/.rustup/toolchains/esp/bin"
-  export RUSTC="$(cygpath -m "$esp_bin/rustc.exe")"
+  RUSTC="$(cygpath -m "$esp_bin/rustc.exe")"
+  export RUSTC
   cargo_cmd=("$esp_bin/cargo.exe")
   python=/c/Espressif/python_env/idf5.5_py3.11_env/Scripts/python.exe
 else
