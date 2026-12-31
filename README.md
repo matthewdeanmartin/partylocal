@@ -8,8 +8,10 @@ lives on one ESP32-S3 at `party.local`. People outside the house will reach
 it through a static companion site and a Mastodon bot the board polls. The
 board itself is never on the internet.
 
-A [miniframework](https://github.com/matthewdeanmartin/microcontroller/tree/main/miniframework) app (from the [microcontroller](https://github.com/matthewdeanmartin/microcontroller) repository, checked out next to this one as `../microcontroller`). The design is in [spec/](spec/),
-and the work plan is [spec/sprints.md](spec/sprints.md).
+![Club House demo showing game night attendance and Sam’s RSVP form with guest count and table choice.](https://raw.githubusercontent.com/matthewdeanmartin/partylocal/main/docs/screenshots/clubhouse-rsvp.png)
+
+A [miniframework](https://github.com/matthewdeanmartin/microcontroller/tree/main/miniframework) app (from the [microcontroller](https://github.com/matthewdeanmartin/microcontroller) repository, checked out next to this one as `../microcontroller`). The design is in [spec/](https://github.com/matthewdeanmartin/partylocal/tree/main/spec),
+and the work plan is [spec/sprints.md](https://github.com/matthewdeanmartin/partylocal/blob/main/spec/sprints.md).
 
 | Path | What |
 |---|---|
@@ -53,15 +55,15 @@ on the LAN with a name and a PIN (email optional).
 make demo-local    # Club House (and the prototypes), board faked in the browser: http://localhost:4300
 ```
 
-Seeded with a made-up neighbourhood; data stays in the browser. See [DEMO.md](DEMO.md).
+Seeded with a made-up neighbourhood; data stays in the browser. See [DEMO.md](https://github.com/matthewdeanmartin/partylocal/blob/main/DEMO.md).
 
 ## Outside the house
 
 Email, the Mastodon bot, the companion site and a mailbox for answers from
 anywhere are optional and set up from the admin page: see
-[INSTALL.md](INSTALL.md). The board only makes outbound connections.
+[INSTALL.md](https://github.com/matthewdeanmartin/partylocal/blob/main/INSTALL.md). The board only makes outbound connections.
 
 ## Board
 
-Read [DEPLOY.md](DEPLOY.md) first. `make firmware` only compiles. Flashing
+Read [DEPLOY.md](https://github.com/matthewdeanmartin/partylocal/blob/main/DEPLOY.md) first. `make firmware` only compiles. Flashing
 needs a port and the board's MAC, and refuses any other board.
